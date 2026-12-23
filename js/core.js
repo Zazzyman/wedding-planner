@@ -15,10 +15,16 @@
   function locale() { return LOCALE[App.S.settings.currency]; }
   App.money = function (c) { return Calc.formatMoney(c, App.S.settings.currency); };
   App.today = function () { return Calc.todayISO(); };
+  App.clock = function () { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); };
+  App.dayClock = function () { return Calc.dayClock(App.S.settings.weddingDate, App.today(), App.clock()); };
+  App.isTheDay = function () { return App.dayClock() !== null; };
   function asDate(iso) { var p = iso.split('-'); return new Date(Date.UTC(+p[0], +p[1] - 1, +(p[2] || 1))); }
   App.date = function (iso) { return iso ? asDate(iso).toLocaleDateString(locale(), { timeZone: 'UTC' }) : ''; };
   App.longDate = function (iso) { return asDate(iso).toLocaleDateString(locale(), { timeZone: 'UTC', weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }); };
+  // Day of the month and short weekday, for the calendar: ['14', 'Sat'].
+  App.shortDay = function (iso) { return [String(+iso.slice(8)), asDate(iso).toLocaleDateString(locale(), { timeZone: 'UTC', weekday: 'short' })]; };
   App.month = function (ym) { return asDate(ym + '-01').toLocaleDateString(locale(), { timeZone: 'UTC', month: 'long', year: 'numeric' }); };
+  App.shortMonth = function (ym) { return asDate(ym + '-01').toLocaleDateString(locale(), { timeZone: 'UTC', month: 'short', year: 'numeric' }); };
   App.time = function (t) {
     if (!t) return '';
     var p = t.split(':');
@@ -52,6 +58,10 @@
     Calc.syncTips(App.S);
     App.S.updatedAt = new Date().toISOString();
     App.S.changesSinceBackup++;
+    // The history keeps every change to the money. An Undo takes its line away again with everything else.
+    var log = App.S.log;
+    Calc.moneyLog(JSON.parse(before), App.S).forEach(function (l) { l.at = App.S.updatedAt; log.push(l); });
+    if (log.length > Store.LOG_MAX) log.splice(0, log.length - Store.LOG_MAX);
     var ok = store();
     App.render();
     if (!ok) return UI.toast('This change could not be saved on this device. Make a backup now, in Settings.');
@@ -64,8 +74,9 @@
   var NAV = [
     ['home', 'Home', 'home'], ['budget', 'Budget', 'budget'], ['payments', 'Payments', 'payments'],
     ['guests', 'Guests', 'guests'],
-    ['vendors', 'Vendors', 'vendors', 'wide', 'Planning'], ['checklist', 'Checklist', 'checklist', 'wide', 'Planning'], ['party', 'Bridal party', 'party', 'wide', 'Planning'], ['seating', 'Seating', 'seating', 'wide', 'Planning'],
-    ['timeline', 'Day-of timeline', 'timeline', 'wide', 'Planning'], ['weather', 'Weather', 'weather', 'wide', 'Planning'],
+    ['find', 'Find', 'find', 'wide'],
+    ['calendar', 'Calendar', 'calendar', 'wide', 'Planning'], ['vendors', 'Vendors', 'vendors', 'wide', 'Planning'], ['checklist', 'Checklist', 'checklist', 'wide', 'Planning'], ['party', 'Bridal party', 'party', 'wide', 'Planning'], ['seating', 'Seating', 'seating', 'wide', 'Planning'],
+    ['timeline', 'Day-of timeline', 'timeline', 'wide', 'Planning'], ['lists', 'Lists', 'lists', 'wide', 'Planning'], ['weather', 'Weather', 'weather', 'wide', 'Planning'],
     ['tips', 'Vendor tips', 'tips', 'wide', 'Money and gifts'], ['owed', 'Paying me back', 'owed', 'wide', 'Money and gifts'], ['honeymoon', 'Honeymoon', 'honeymoon', 'wide', 'Money and gifts'], ['registry', 'Gift registry', 'registry', 'wide', 'Money and gifts'],
     ['mood', 'Mood board', 'mood', 'wide', 'Ideas and words'], ['music', 'Music', 'music', 'wide', 'Ideas and words'], ['vows', 'Vows', 'vows', 'wide', 'Ideas and words'],
     ['settings', 'Settings', 'settings', 'wide', 'This planner'], ['more', 'More', 'more', 'narrow']
@@ -87,7 +98,7 @@
     doc.documentElement.dataset.theme = theme;
     var view = App.views[r.page](r.part);
     main.replaceChildren();
-    UI.add(main, [h('div', { class: 'head' }, h('div', null, UNDER_MORE.indexOf(r.page) >= 0 ? h('a', { class: 'back narrow', href: '#/more' }, 'More') : null, h('h1', { class: r.page === 'home' ? 'sr' : '' }, view.title)), view.action || null), view.body]);
+    UI.add(main, [h('div', { class: 'head' }, h('div', null, view.back ? h('a', { class: 'back', href: '#/' + view.back[0] }, view.back[1]) : UNDER_MORE.indexOf(r.page) >= 0 ? h('a', { class: 'back narrow', href: '#/more' }, 'More') : null, h('h1', { class: r.page === 'home' ? 'sr' : '' }, view.title)), view.action || null), view.body]);
     doc.title = view.title === 'Home' ? 'Wedding planner' : view.title + ' · Wedding planner';
     var current = UNDER_MORE.indexOf(r.page) >= 0 ? 'more' : r.page;
     nav.replaceChildren();
@@ -123,7 +134,7 @@
   // Run inside App.change: turns the vendor choice in a form into a vendor id.
   App.vendorFrom = function (S, values) {
     if (values.vendorId !== '+new') return values.vendorId || null;
-    var v = { id: Store.uid(), name: values.newVendor, service: '', status: 'considering', contact: '', phone: '', email: '', website: '', included: '', contract: '', signed: false };
+    var v = { id: Store.uid(), name: values.newVendor, service: '', status: 'considering', contact: '', phone: '', email: '', website: '', included: '', contract: '', signed: false, quote: null, quoteBasis: 'fixed', photos: [] };
     S.vendors.push(v); return v.id;
   };
   // Only ordinary web addresses become links, so a pasted "javascript:" address does nothing.
@@ -137,6 +148,64 @@
     UI.toast('Copying is not available here. ' + b);
   };
   App.shareBtn = function (label, title, text, key) { return btn((App.canShareText() ? 'Share ' : 'Copy ') + label, function () { App.shareText(title, text()); }, '', key); };
+
+  /* ---------- photos of receipts and papers ---------- */
+
+  var PAPER = 1500; // longest side in pixels, large enough to read small print
+  // Shrinks and stores photos one at a time, so a large batch does not run a phone out of memory.
+  App.keepPhotos = function (files, longest) {
+    var made = {}, ids = [], bad = 0;
+    UI.toast(files.length > 1 ? 'Preparing ' + files.length + ' photos' : 'Preparing the photo');
+    return files.reduce(function (p, f) {
+      return p.then(function () { return root.Photos.shrink(f, longest); }).then(function (data) { var id = Store.uid(); made[id] = data; ids.push(id); }, function () { bad++; });
+    }, Promise.resolve()).then(function () { return ids.length ? root.Photos.putAll(made) : null; }).then(function () { return { ids: ids, bad: bad, full: false }; }, function () { return { ids: [], bad: files.length, full: true }; });
+  };
+  App.photoTrouble = function (r, rest) { return !r.bad ? '' : r.full ? 'This device could not keep the photo. It may be out of space.' : App.plural(r.bad, 'photo') + ' could not be opened.' + (rest ? ' The rest was saved.' : ''); };
+  // Adds photos to a payment or vendor. `list` is 'payments' or 'vendors'.
+  App.attach = function (list, id, files) {
+    if (!files.length) return;
+    App.keepPhotos(files, PAPER).then(function (r) {
+      if (!r.ids.length) return UI.toast(App.photoTrouble(r));
+      App.change(function (S) { var x = Calc.find(S[list], id); if (x) x.photos = (x.photos || []).concat(r.ids); }, r.bad ? App.photoTrouble(r, true) : App.plural(r.ids.length, 'photo') + ' saved');
+    });
+  };
+  App.thumbs = function (list, id) {
+    var x = Calc.find(App.S[list], id);
+    if (!x || !x.photos || !x.photos.length) return null;
+    return h('ul', { class: 'thumbs' }, x.photos.map(function (p, i) {
+      var src = root.Photos.get(p);
+      return h('li', null, h('button', { type: 'button', 'aria-label': 'Open photo ' + (i + 1), 'data-key': 'ph-' + p, onclick: function () { photoSheet(list, id, p); } }, src ? h('img', { src: src, alt: '' }) : h('span', { class: 'blank small' }, 'Not on this device')));
+    }));
+  };
+  function photoSheet(list, id, p) {
+    var s = UI.sheet('Photo', function () {
+      var src = root.Photos.get(p);
+      return h('div', { class: 'stack' }, src ? h('img', { class: 'full', src: src, alt: 'Saved photo' }) : h('p', null, 'This photo is not on this device. Restore a backup that has it.'),
+        h('div', { class: 'actions' }, btn('Remove photo', function () { s.close(); App.change(function (S) { var x = Calc.find(S[list], id); if (x) x.photos = x.photos.filter(function (q) { return q !== p; }); }, 'Photo removed', true); }, 'danger')));
+    });
+  }
+
+  /* ---------- printing, and pages to send ---------- */
+
+  // Each entry gives { title, file, nodes } for one page that can be printed or saved.
+  App.papers = {};
+  function paper(page) { return (App.papers[page] || App.papers.timeline)(); }
+  function fillPrint(page) { var p = doc.getElementById('print'); p.replaceChildren(); UI.add(p, paper(page).nodes); }
+  App.print = function (page) { printing = page; fillPrint(page); root.print(); printing = null; };
+  var printing = null;
+  root.addEventListener('beforeprint', function () { fillPrint(printing || route().page); });
+  App.paperPage = function (page) {
+    var box = h('div', null), p = paper(page), safe = doc.createElement('title'); UI.add(box, p.nodes); safe.textContent = p.title;
+    return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' + safe.outerHTML + '<style>body{font:16px/1.5 -apple-system,"Segoe UI",sans-serif;color:#1c2b26;max-width:760px;margin:0 auto;padding:24px 16px}h1{font:500 28px/1.2 Optima,Candara,sans-serif;margin:0 0 4px}h2{font:500 20px/1.3 Optima,Candara,sans-serif;margin:28px 0 6px}table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:8px 10px 8px 0;border-bottom:1px solid #c9d5cf}td:first-child{font-weight:600}.n{text-align:right;font-variant-numeric:tabular-nums}.sum td{border-top:1px solid #1c2b26;border-bottom:3px double #1c2b26;font-weight:600}tr{break-inside:avoid}.wide{display:block;overflow-x:auto;font-size:14px}.wide .n{white-space:nowrap}@media print{.wide{display:table;font-size:9pt}}.stack td:first-child{white-space:nowrap}@media(max-width:560px){.stack thead{display:none}.stack tr{display:block;padding:8px 0;border-bottom:1px solid #c9d5cf}.stack td{display:block;border:0;padding:0}.stack td:empty{display:none}}</style></head><body>' + box.innerHTML + '</body></html>\n';
+  };
+  App.savePaper = function (page) { UI.saveFile(paper(page).file + '.html', 'text/html', App.paperPage(page)).then(function (r) { if (r === 'downloaded') UI.toast('Page saved. Open it to print or send it.'); }); };
+  // A table for paper. Columns named in `right` hold numbers.
+  App.paperTable = function (heads, rows, right, cls) {
+    function c(i) { return right && right.indexOf(i) >= 0 ? 'n' : null; }
+    return h('table', { class: cls || null }, h('thead', null, h('tr', null, heads.map(function (x, i) { return h('th', { scope: 'col', class: c(i) }, x); }))),
+      h('tbody', null, rows.map(function (r) { return h('tr', { class: r.sum ? 'sum' : null }, (r.sum || r).map(function (x, i) { return h('td', { class: c(i) }, x); })); })));
+  };
+
   App.isIOS = /iPhone|iPad|iPod/.test(root.navigator.userAgent) || (root.navigator.platform === 'MacIntel' && root.navigator.maxTouchPoints > 1);
   App.installed = root.navigator.standalone === true || root.matchMedia('(display-mode: standalone)').matches;
 })(window);

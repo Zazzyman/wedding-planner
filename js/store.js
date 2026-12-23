@@ -8,8 +8,10 @@
   var KEY = 'wedding-planner:data';
   var KEY_BEFORE = 'wedding-planner:before-restore';
   var APP = 'wedding-planner';
-  var VERSION = 2; // 2 added the honeymoon, registry, tips, mood board, music, wedding party, vows, weather and split costs
+  var VERSION = 3; // 2 added the honeymoon, registry, tips, mood board, music, party, vows, weather and split costs.
+                   // 3 added the spending limit, appointments, lists, quotes, receipt photos, the reply-by date and the money history.
 
+  var LOG_MAX = 2000;
   var CATEGORIES = ['Venue', 'Catering', 'Drinks', 'Cake and desserts', 'Attire and rings', 'Hair and makeup', 'Flowers and decor',
     'Photography and video', 'Music', 'Officiant and license', 'Invitations and stationery', 'Rentals', 'Transport and lodging', 'Favors and gifts', 'Other'];
 
@@ -27,6 +29,17 @@
     '2027-09': ['Send thank-you notes', 'Return rentals and check deposits came back', 'Order copies of the marriage certificate', 'Close out the budget and make a final backup']
   };
 
+  // Starting points for the Lists page. Each is copied in only when asked for, and can then be edited.
+  var STARTERS = [
+    ['Emergency kit', ['Safety pins', 'Needle, thread and small scissors', 'Stain remover', 'Pain reliever and any medicine you need', 'Bandages and blister pads', 'Tissues', 'Hair pins and hair ties', 'Makeup for touch-ups', 'Deodorant', 'Mints', 'Phone charger and battery', 'Water and snacks', 'Flat shoes', 'Umbrella']],
+    ['Bring to the venue', ['Rings', 'Marriage license', 'Vows', 'Tip envelopes', 'Guest book and pens', 'Box for cards', 'Place cards and seating list', 'Favors', 'Decorations', 'Cake knife and server', 'A change of clothes', 'Printed day-of timeline']],
+    ['Photos to take', ['The two of you', 'Each of you with your parents', 'Each of you with brothers and sisters', 'Grandparents', 'Both families together', 'The whole bridal party', 'Rings, flowers and invitation', 'The room before guests come in', 'Everyone together']],
+    ['Honeymoon packing', ['Passports or ID', 'Tickets and booking confirmations', 'Bank cards and some cash', 'Medicine', 'Chargers and plug adapters', 'Sunscreen', 'Comfortable shoes', 'Something warm', 'Copies of your documents']],
+    ['Questions for a venue', ['What is included in the price?', 'What taxes, fees and service charges are added?', 'How many people fit seated, and with dancing?', 'When can we get in to set up, and when must we be out?', 'What does an extra hour cost?', 'Can we choose our own caterer and bring our own drinks?', 'What is the plan if it rains?', 'What are the deposit, cancellation and refund terms?', 'Do we need insurance?', 'Who will be there to help on the day?']],
+    ['Questions for a caterer', ['What is the price for each guest, and what does it include?', 'Are staff, rentals, service charge and tax extra?', 'When is the final headcount due, and can it change after that?', 'How do you handle allergies?', 'Is there a tasting, and is it free?', 'What do meals for children and vendors cost?', 'What happens to leftovers?', 'What are the deposit and cancellation terms?']],
+    ['Questions for a photographer', ['Who will actually take the photos?', 'How many hours are included, and what does an extra hour cost?', 'When will we get the photos, and how many?', 'Can we print and share them freely?', 'Can we see one full wedding, not only the best shots?', 'What happens if you are ill?', 'Are travel and tax included?', 'What are the deposit and cancellation terms?']]
+  ];
+
   var counter = 0;
   function uid() {
     counter++;
@@ -43,13 +56,15 @@
       settings: {
         weddingDate: null, names: '', currency: 'USD', theme: 'eucalyptus', plannedGuests: null, headcountMode: 'planned',
         contingency: { mode: 'percent', value: null }, meals: [], welcomeDone: false,
-        tipItemId: null, tipRound: 0, coverDress: false, coverVows: false
+        tipItemId: null, tipRound: 0, coverDress: false, coverVows: false,
+        limit: null, replyBy: null, guideDone: false, hideDone: false, sheetPhones: false
       },
       categories: CATEGORIES.map(function (n) { return { id: uid(), name: n }; }),
       payers: [], items: [], vendors: [], payments: [], households: [], guests: [], tables: [], tasks: tasks, events: [],
       honeymoon: { place: '', start: null, end: null, limit: null, notes: '', items: [], todos: [] },
       stores: [], registry: [], tips: [], colors: [], ideas: [], songs: [], party: [], vows: { text: '', ideas: '' },
-      weather: { place: null, unit: null, forecast: null, past: null }, friends: [], shared: [], repayments: []
+      weather: { place: null, unit: null, forecast: null, past: null }, friends: [], shared: [], repayments: [],
+      appointments: [], lists: [], log: []
     };
   }
 
@@ -67,6 +82,8 @@
 
   var TRIP_KINDS = ['Flights', 'Lodging', 'Getting around', 'Food', 'Activities', 'Insurance and documents', 'Spending money', 'Other'];
 
+  // Names of photos kept in the photo store. Each appears once.
+  function photos(v) { return (Array.isArray(v) ? v : []).filter(function (p, i, a) { return typeof p === 'string' && /^[\w-]{1,64}$/.test(p) && a.indexOf(p) === i; }).slice(0, 40); }
   function real(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
   function weather(w) {
     w = w && typeof w === 'object' ? w : {};
@@ -109,14 +126,16 @@
         contingency: { mode: ctMode, value: ctValue },
         meals: (Array.isArray(st.meals) ? st.meals : []).map(function (m) { return str(m, 100).trim(); }).filter(function (m, i, a) { return m && a.indexOf(m) === i; }),
         welcomeDone: bool(st.welcomeDone),
-        tipItemId: null, tipRound: oneOf(st.tipRound, [0, 100, 500, 1000, 2000], 0), coverDress: bool(st.coverDress), coverVows: bool(st.coverVows)
+        tipItemId: null, tipRound: oneOf(st.tipRound, [0, 100, 500, 1000, 2000], 0), coverDress: bool(st.coverDress), coverVows: bool(st.coverVows),
+        limit: cents(st.limit), replyBy: date(st.replyBy), guideDone: bool(st.guideDone), hideDone: bool(st.hideDone), sheetPhones: bool(st.sheetPhones)
       }
     };
     s.categories = rows('categories', function (x) { return { name: str(x.name, 200) || 'Unnamed category' }; });
     s.payers = rows('payers', function (x) { return { name: str(x.name, 200) || 'Unnamed', contribution: cents(x.contribution) }; });
     s.vendors = rows('vendors', function (x) {
       return { name: str(x.name, 200) || 'Unnamed vendor', service: str(x.service, 200), status: oneOf(x.status, ['considering', 'contacted', 'quoted', 'booked', 'done', 'passed'], 'considering'),
-        contact: str(x.contact, 200), phone: str(x.phone, 60), email: str(x.email, 200), website: str(x.website, 500), included: str(x.included), contract: str(x.contract), signed: bool(x.signed) };
+        contact: str(x.contact, 200), phone: str(x.phone, 60), email: str(x.email, 200), website: str(x.website, 500), included: str(x.included), contract: str(x.contract), signed: bool(x.signed),
+        quote: cents(x.quote), quoteBasis: oneOf(x.quoteBasis, ['fixed', 'guest'], 'fixed'), photos: photos(x.photos) };
     });
     s.items = rows('items', function (x) {
       var left = 10000, split = [];
@@ -136,7 +155,7 @@
     });
     s.payments = rows('payments', function (x) {
       return { itemId: ref(s.items, x.itemId), kind: oneOf(x.kind, ['deposit', 'installment', 'balance', 'full', 'refund'], 'installment'), amount: cents(x.amount) || 0,
-        due: date(x.due), paidOn: date(x.paidOn), payerId: ref(s.payers, x.payerId), method: str(x.method, 200), notes: str(x.notes), tipId: ref(s.tips, x.tipId) };
+        due: date(x.due), paidOn: date(x.paidOn), payerId: ref(s.payers, x.payerId), method: str(x.method, 200), notes: str(x.notes), tipId: ref(s.tips, x.tipId), photos: photos(x.photos) };
     });
     s.settings.tipItemId = ref(s.items, st.tipItemId);
     // Without its budget item, a payment made by the tip calculator is kept as an ordinary payment.
@@ -173,6 +192,8 @@
     s.tasks = rows('tasks', function (x) { return { month: month(x.month) || (date(x.due) || '2027-08').slice(0, 7), title: str(x.title, 500) || 'Untitled', due: date(x.due), done: bool(x.done), notes: str(x.notes) }; });
     s.events = rows('events', function (x) { return { time: time(x.time), title: str(x.title, 300) || 'Untitled', where: str(x.where, 300), who: str(x.who, 300), notes: str(x.notes) }; });
 
+    s.appointments = rows('appointments', function (x) { return { title: str(x.title, 300) || 'Untitled', date: date(x.date), time: time(x.time), where: str(x.where, 500), vendorId: ref(s.vendors, x.vendorId), notes: str(x.notes) }; }).filter(function (a) { return a.date; });
+    s.lists = rows('lists', function (x) { return { name: str(x.name, 200) || 'Untitled list', items: rows('items', function (i) { return { title: str(i.title, 500) || 'Untitled', done: bool(i.done) }; }, x) }; });
     var hm = raw.honeymoon && typeof raw.honeymoon === 'object' ? raw.honeymoon : {};
     s.honeymoon = { place: str(hm.place, 300), start: date(hm.start), end: date(hm.end), limit: cents(hm.limit), notes: str(hm.notes),
       items: rows('items', function (x) { return { name: str(x.name, 200) || 'Unnamed item', kind: oneOf(x.kind, TRIP_KINDS, 'Other'), planned: cents(x.planned), actual: cents(x.actual), paid: cents(x.paid), due: date(x.due), date: date(x.date), confirmation: str(x.confirmation, 200), notes: str(x.notes) }; }, hm),
@@ -200,6 +221,12 @@
       s.friends.push(someone);
       s.repayments.forEach(function (r) { if (!r.friendId) r.friendId = someone.id; });
     }
+    // The money history is a record, so a line that cannot be read is left out, never guessed at.
+    s.log = (Array.isArray(raw.log) ? raw.log : []).filter(function (l) { return l && stamp(l.at) && Number.isSafeInteger(l.total); }).slice(-LOG_MAX).map(function (l) {
+      var unit = oneOf(l.unit, ['money', 'count', 'date', 'text'], 'text');
+      function value(v) { return unit === 'money' || unit === 'count' ? (Number.isSafeInteger(v) ? v : null) : unit === 'date' ? date(v) : typeof v === 'string' ? str(v, 200) : null; }
+      return { at: l.at, name: str(l.name, 300), what: str(l.what, 100), unit: unit, from: value(l.from), to: value(l.to), total: l.total };
+    });
     return s;
   }
 
@@ -231,12 +258,21 @@
 
   /* ---------- backup files ---------- */
 
+  // Every photo the plan still uses: mood board ideas, payment receipts and vendor papers.
+  function photoIds(state) {
+    var out = [];
+    function take(list) { (list || []).forEach(function (id) { if (id && out.indexOf(id) < 0) out.push(id); }); }
+    take(state.ideas.map(function (i) { return i.photoId; }));
+    state.payments.concat(state.vendors).forEach(function (x) { take(x.photos); });
+    return out;
+  }
+
   // Photos travel inside the backup file, so one file is enough to bring everything back.
   function backupText(state, now, photos) {
     var copy = JSON.parse(JSON.stringify(state));
     copy.exportedAt = (now || new Date()).toISOString();
     copy.photos = {};
-    state.ideas.forEach(function (i) { if (i.photoId && photos && photos[i.photoId]) copy.photos[i.photoId] = photos[i.photoId]; });
+    photoIds(state).forEach(function (id) { if (photos && photos[id]) copy.photos[id] = photos[id]; });
     return JSON.stringify(copy, null, 1);
   }
   function readBackup(text) {
@@ -247,13 +283,13 @@
     }
     if (!(raw.version <= VERSION)) return { ok: false, error: 'That backup came from a newer version of this planner. Reload the app to update it, then try again.' };
     var state = normalize(raw), photos = {}, src = raw.photos && typeof raw.photos === 'object' ? raw.photos : {};
-    state.ideas.forEach(function (i) {
-      var p = i.photoId && Object.prototype.hasOwnProperty.call(src, i.photoId) ? src[i.photoId] : null;
-      if (typeof p === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p)) photos[i.photoId] = p;
+    photoIds(state).forEach(function (id) {
+      var p = Object.prototype.hasOwnProperty.call(src, id) ? src[id] : null;
+      if (typeof p === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p)) photos[id] = p;
     });
     return { ok: true, state: state, photos: photos, exportedAt: stamp(raw.exportedAt) };
   }
 
-  root.Store = { KEY: KEY, TRIP_KINDS: TRIP_KINDS, uid: uid, blank: blank, normalize: normalize, load: load, save: save, erase: erase,
+  root.Store = { KEY: KEY, TRIP_KINDS: TRIP_KINDS, STARTERS: STARTERS, LOG_MAX: LOG_MAX, photoIds: photoIds, uid: uid, blank: blank, normalize: normalize, load: load, save: save, erase: erase,
     keepBeforeRestore: keepBeforeRestore, beforeRestore: beforeRestore, backupText: backupText, readBackup: readBackup };
 })(typeof window !== 'undefined' ? window : globalThis);

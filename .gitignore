@@ -12,3 +12,6 @@ my-vows*
 .claude/
 .DS_Store
 Thumbs.db
+*.ics
+meals-and-allergies*.html
+seating-plan*.html

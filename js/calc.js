@@ -245,8 +245,8 @@
     var basis = { actual: 0, quoted: 0, planned: 0 };
     rows.forEach(function (r) { if (r.fig.basis !== 'none') basis[r.fig.basis] += r.fig.expected; });
 
-    var payers = payerTotals(state, rows);
-    var out = { headcount: hc, rows: rows, categories: categories, items: items, contingency: contingency, total: total, basis: basis, payers: payers };
+    var payers = payerTotals(state, rows), limit = state.settings.limit === undefined ? null : state.settings.limit;
+    var out = { limit: { amount: limit, left: limit === null ? null : limit - total.planned }, headcount: hc, rows: rows, categories: categories, items: items, contingency: contingency, total: total, basis: basis, payers: payers };
     out.checks = reconcile(state, out);
     return out;
   }
@@ -291,7 +291,7 @@
   function reconcile(state, b) {
     var ledgerPaid = sum(state.payments.filter(function (p) { return p.paidOn; }), signed);
     var ledgerDue = sum(state.payments.filter(function (p) { return !p.paidOn; }), signed);
-    var direct = sum(b.rows, function (r) { return r.fig.expected; });
+    var direct = sum(b.rows, function (r) { return r.fig.expected; }), cash = cashByMonth(state);
     function check(name, left, right) { return { name: name, left: left, right: right, ok: left === right }; }
     return [
       check('Paid + still owed = expected cost', b.total.paid + b.total.owed, b.total.expected),
@@ -300,8 +300,103 @@
       check('Paid in the budget = paid in Payments', b.total.paid, ledgerPaid),
       check('Payments due + not yet scheduled = still owed', ledgerDue + b.items.unscheduled, b.total.owed),
       check('Shares by payer = expected cost', b.payers.total.assigned, b.total.expected),
-      check('Actual + quoted + planned basis = expected cost', b.basis.actual + b.basis.quoted + b.basis.planned, b.total.expected)
+      check('Actual + quoted + planned basis = expected cost', b.basis.actual + b.basis.quoted + b.basis.planned, b.total.expected),
+      check('Every month + undated + not yet scheduled = expected cost', cash.dated + cash.undated + b.items.unscheduled, b.total.expected)
     ];
+  }
+
+  /* ---------- money by month ---------- */
+
+  /* Each payment counts in the month it was paid, or else the month it is due. `who` says who has to find the
+     unpaid part: the payer on the payment, or else the people sharing that budget item. */
+  function cashByMonth(state) {
+    var by = {}, out = { rows: [], dated: 0, undated: 0, paid: 0, due: 0 };
+    state.payments.forEach(function (p) {
+      var v = signed(p), d = p.paidOn || p.due;
+      if (!d) { out.undated += v; return; }
+      var k = d.slice(0, 7), r = by[k];
+      if (!r) { r = by[k] = { month: k, paid: 0, due: 0, who: {} }; out.rows.push(r); }
+      if (p.paidOn) { r.paid += v; return; }
+      r.due += v;
+      var item = find(state.items, p.itemId), split = p.payerId ? [{ payerId: p.payerId, bps: 10000 }] : item ? item.split : [];
+      var a = allocate(v, split.map(function (s) { return s.bps; }));
+      split.forEach(function (s, i) { r.who[s.payerId] = (r.who[s.payerId] || 0) + a.parts[i]; });
+      if (a.unassigned) r.who[''] = (r.who[''] || 0) + a.unassigned;
+    });
+    out.rows.sort(function (a, b) { return a.month < b.month ? -1 : 1; });
+    out.rows.forEach(function (r) {
+      out.paid += r.paid; out.due += r.due; out.dated += r.paid + r.due; r.running = out.dated;
+      r.who = state.payers.map(function (p) { return { name: p.name, amount: r.who[p.id] || 0 }; }).concat({ name: 'Not assigned', amount: r.who[''] || 0 }).filter(function (x) { return x.amount !== 0; });
+    });
+    return out;
+  }
+
+  /* ---------- a record of every change to the money ---------- */
+
+  var MODE_LABEL = { planned: 'My planned number', notDeclined: 'Guest list, not declined', confirmed: 'Guest list, confirmed' };
+
+  // Compares the plan before and after one edit. Each line keeps the expected cost as it stood afterwards.
+  function moneyLog(a, b) {
+    var out = [], was = budget(a), now = budget(b);
+    function add(name, what, unit, from, to) { out.push({ name: name, what: what, unit: unit, from: from === undefined ? null : from, to: to === undefined ? null : to, total: now.total.expected }); }
+    function differ(name, what, unit, from, to) { if (from !== to) add(name, what, unit, from, to); }
+    function expected(b, id) { return sum(b.rows.filter(function (r) { return r.item.id === id; }), function (r) { return r.fig.expected; }); }
+    function title(s, p) { var i = find(s.items, p.itemId); return (p.tipId ? p.notes : (i ? i.name : 'Payment') + ', ' + KIND_LABEL[p.kind].toLowerCase()); }
+    b.items.forEach(function (i) {
+      var o = find(a.items, i.id);
+      if (!o) return add(i.name, 'Item added', 'money', null, expected(now, i.id));
+      differ(i.name, 'Priced', 'text', o.basis === 'guest' ? 'Per guest' : 'Fixed price', i.basis === 'guest' ? 'Per guest' : 'Fixed price');
+      var each = i.basis === 'guest' ? ' for each guest' : '';
+      differ(i.name, 'Planned' + each, 'money', o.planned, i.planned); differ(i.name, 'Quoted' + each, 'money', o.quoted, i.quoted); differ(i.name, 'Final bill', 'money', o.actual, i.actual);
+    });
+    a.items.forEach(function (o) { if (!find(b.items, o.id)) add(o.name, 'Item deleted', 'money', expected(was, o.id), null); });
+    b.payments.forEach(function (p) {
+      var o = find(a.payments, p.id), t = title(b, p);
+      if (!o) return add(t, p.paidOn ? 'Payment added, paid' : 'Payment added', 'money', null, signed(p));
+      differ(t, 'Payment amount', 'money', signed(o), signed(p));
+      if (!o.paidOn && p.paidOn) add(t, 'Marked paid', 'money', null, signed(p));
+      else if (o.paidOn && !p.paidOn) add(t, 'Marked not paid', 'money', signed(o), null);
+      else differ(t, 'Paid on', 'date', o.paidOn, p.paidOn);
+      differ(t, 'Due date', 'date', o.due, p.due);
+    });
+    a.payments.forEach(function (o) { if (!find(b.payments, o.id)) add(title(a, o), 'Payment deleted', 'money', signed(o), null); });
+    b.payers.forEach(function (p) { var o = find(a.payers, p.id); differ(p.name, 'Amount offered', 'money', o ? o.contribution : null, p.contribution); });
+    a.payers.forEach(function (o) { if (!find(b.payers, o.id)) add(o.name, 'Contributor removed', 'money', o.contribution, null); });
+    function reserve(c) { return c.value === null ? null : c.mode === 'percent' ? formatPercent(c.value) + ' of planned' : decimal(c.value); }
+    differ('Budget', 'Spending limit', 'money', was.limit.amount, now.limit.amount);
+    differ('Budget', 'Contingency', 'text', reserve(a.settings.contingency), reserve(b.settings.contingency));
+    differ('Guests', 'Planned guest count', 'count', a.settings.plannedGuests, b.settings.plannedGuests);
+    differ('Guests', 'Headcount used', 'text', MODE_LABEL[a.settings.headcountMode], MODE_LABEL[b.settings.headcountMode]);
+    // An RSVP can move the total without anyone touching the budget.
+    if (!out.length && was.total.expected !== now.total.expected) add('Guests', 'Headcount', 'count', was.headcount.count, now.headcount.count);
+    return out;
+  }
+
+  /* ---------- comparing quotes ---------- */
+
+  // A per-guest quote is multiplied by today's headcount, so every quote for a job can be compared as one total.
+  // With no guest count yet there is no total. Zero would look like the lowest price.
+  function quoteTotal(v, state) {
+    if (v.quote === null || v.quote === undefined) return null;
+    return v.quoteBasis === 'guest' ? v.quote * headcount(state).count || null : v.quote;
+  }
+  function compareVendors(state) {
+    var groups = {}, out = [];
+    state.vendors.forEach(function (v) {
+      var k = (v.service || '').trim().toLowerCase();
+      if (!k) return;
+      if (!groups['_' + k]) out.push(groups['_' + k] = { service: v.service.trim(), list: [], low: null });
+      groups['_' + k].list.push({ vendor: v, total: quoteTotal(v, state) });
+    });
+    return out.filter(function (g) { return g.list.length > 1; }).map(function (g) {
+      g.list = g.list.map(function (x, i) { return { x: x, i: i }; }).sort(function (a, b) {
+        var p = a.x.total, q = b.x.total;
+        return p === null || q === null ? (p === null ? 1 : 0) - (q === null ? 1 : 0) || a.i - b.i : p - q || a.i - b.i;
+      }).map(function (y) { return y.x; });
+      g.low = g.list[0].total;
+      g.list.forEach(function (x) { x.above = x.total === null || g.low === null ? null : x.total - g.low; });
+      return g;
+    });
   }
 
   /* ---------- how the total moves with the headcount ---------- */
@@ -341,10 +436,14 @@
     state.honeymoon.items.forEach(function (i) {
       if (i.due && tripFigures(i).owed > 0) all.push({ type: 'trip', id: i.id, due: i.due, ref: i });
     });
-    var rank = { payment: 0, trip: 1, task: 2 };
+    // An appointment that has passed drops away by itself. It cannot be late.
+    (state.appointments || []).forEach(function (a) { if (a.date >= today) all.push({ type: 'appointment', id: a.id, due: a.date, ref: a }); });
+    var awaiting = guestCounts(state).awaiting;
+    if (state.settings.replyBy && awaiting && !(state.settings.weddingDate && state.settings.weddingDate < today)) all.push({ type: 'reply', id: 'reply', due: state.settings.replyBy, ref: { awaiting: awaiting } });
+    var rank = { appointment: 0, payment: 1, trip: 2, reply: 3, task: 4 };
     all.sort(function (a, b) {
       if (a.due !== b.due) return a.due < b.due ? -1 : 1;
-      return rank[a.type] - rank[b.type];
+      return rank[a.type] - rank[b.type] || (a.type === 'appointment' ? (a.ref.time || '') < (b.ref.time || '') ? -1 : 1 : 0);
     });
     all.forEach(function (x) { x.days = daysBetween(today, x.due); });
     return limit ? all.slice(0, limit) : all;
@@ -470,6 +569,95 @@
 
   function wordCount(text) { var m = String(text || '').trim().match(/\S+/g); return m ? m.length : 0; }
 
+  /* ---------- every date in one list ---------- */
+
+  function calendar(state) {
+    var out = [], st = state.settings, h = state.honeymoon;
+    function add(type, id, date, time, title, note, ref) { if (date) out.push({ type: type, id: id, date: date, time: time || '', title: title, note: note || '', ref: ref || null }); }
+    add('wedding', 'wedding', st.weddingDate, '', 'Wedding day');
+    if (guestCounts(state).awaiting) add('reply', 'reply', st.replyBy, '', 'Replies due', guestCounts(state).awaiting + ' still awaited');
+    state.appointments.forEach(function (a) { add('appointment', a.id, a.date, a.time, a.title, [nameOf(state.vendors, a.vendorId), a.where].filter(Boolean).join(', '), a); });
+    state.payments.forEach(function (p) {
+      var i = find(state.items, p.itemId);
+      if (!p.paidOn) add('payment', p.id, p.due, '', (i && nameOf(state.vendors, i.vendorId)) || (i ? i.name : 'Payment'), KIND_LABEL[p.kind], p);
+    });
+    state.tasks.forEach(function (t) { if (!t.done) add('task', t.id, t.due, '', t.title, '', t); });
+    add('leave', 'leave', h.start, '', 'Leave for the honeymoon', h.place); add('return', 'return', h.end, '', 'Home from the honeymoon', h.place);
+    h.items.forEach(function (i) {
+      add('tripdate', i.id, i.date, '', i.name, 'Honeymoon', i);
+      if (tripFigures(i).owed > 0) add('trip', i.id, i.due, '', i.name, 'Honeymoon balance', i);
+    });
+    return out.map(function (x, i) { return { x: x, i: i }; }).sort(function (a, b) {
+      return a.x.date !== b.x.date ? (a.x.date < b.x.date ? -1 : 1) : a.x.time !== b.x.time ? (a.x.time < b.x.time ? -1 : 1) : a.i - b.i;
+    }).map(function (y) { return y.x; });
+  }
+
+  /* A calendar file in the standard format (RFC 5545). Times carry no zone, so 2 PM means 2 PM where the phone is.
+     The same date always gets the same id, which lets a calendar app replace it instead of adding a second copy. */
+  function ics(list, now) {
+    var stamp = (now || new Date()).toISOString().replace(/[-:]|\.\d+/g, ''), lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Wedding planner//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+    function text(s) { return String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r\n?|\n/g, '\\n'); }
+    function flat(s) { return s.replace(/-/g, ''); }
+    list.forEach(function (x) {
+      lines.push('BEGIN:VEVENT', 'UID:' + x.type + '-' + x.id + '@wedding-planner.invalid', 'DTSTAMP:' + stamp);
+      if (x.time) lines.push('DTSTART:' + flat(x.date) + 'T' + x.time.replace(':', '') + '00', 'DURATION:PT1H');
+      else lines.push('DTSTART;VALUE=DATE:' + flat(x.date), 'DTEND;VALUE=DATE:' + flat(addDays(x.date, 1)), 'TRANSP:TRANSPARENT');
+      lines.push('SUMMARY:' + text(x.title));
+      if (x.where) lines.push('LOCATION:' + text(x.where));
+      if (x.note) lines.push('DESCRIPTION:' + text(x.note));
+      // Payments remind three days ahead at 9 AM. Appointments remind a day ahead, at the same time of day or at 9 AM.
+      if (x.alarm) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + text(x.title), 'TRIGGER:' + (x.time ? '-P1D' : x.type === 'appointment' ? '-PT15H' : '-P2DT15H'), 'END:VALARM');
+      lines.push('END:VEVENT');
+    });
+    lines.push('END:VCALENDAR');
+    return lines.map(foldLine).join('\r\n') + '\r\n';
+  }
+  // No line may be longer than 75 bytes. Longer ones continue on the next line after a space, never inside a letter.
+  function foldLine(s) {
+    var out = '', n = 0;
+    Array.from(s).forEach(function (ch) {
+      var c = ch.codePointAt(0), size = c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4;
+      if (n + size > 75) { out += '\r\n '; n = 1; }
+      out += ch; n += size;
+    });
+    return out;
+  }
+
+  /* ---------- the day itself ---------- */
+
+  function minutes(t) { var p = t.split(':'); return +p[0] * 60 + +p[1]; }
+  // Minutes into the wedding day, running on until 4 AM. Null on any other day.
+  function dayClock(weddingDate, today, time) {
+    if (!weddingDate) return null;
+    if (today === weddingDate) return minutes(time);
+    return today === addDays(weddingDate, 1) && minutes(time) < 240 ? minutes(time) + 1440 : null;
+  }
+  function nowNext(events, clock) {
+    var timed = sortEvents(events).filter(function (e) { return e.time; }), now = null, next = null;
+    timed.forEach(function (e) { if (timeKey(e.time) <= clock) now = e; else if (!next) next = e; });
+    return { now: now, next: next, wait: next ? timeKey(next.time) - clock : null };
+  }
+
+  /* ---------- a pasted guest list ---------- */
+
+  /* One household on each line: "The Lees: Ana Lee, Ben Lee, +1", or just the names.
+     "Ana and Ben Lee" becomes Ana Lee and Ben Lee. Commas and spreadsheet columns keep names exactly as typed. */
+  function readHouseholds(text) {
+    return String(text || '').split(/\r\n?|\n/).map(function (line) {
+      var m = /^([^:]*):(.*)$/.exec(line), title = m ? m[1].trim() : '', people = [], plus = 0;
+      (m ? m[2] : line).split(/[,;\t]/).forEach(function (part) {
+        part = part.trim();
+        var end = /^(.*?)\s*(?:\+|&|\band\b|\bplus\b)\s*(?:1|one|a guest|guest)$/i.exec(part);
+        if (end) { plus++; part = end[1].trim(); }
+        if (!part) return;
+        var pair = part.split(/\s+(?:and|&)\s+/i).map(function (n) { return n.trim(); }).filter(Boolean), last = pair[pair.length - 1].split(/\s+/);
+        pair.forEach(function (n, i) { people.push(i < pair.length - 1 && last.length > 1 && !/\s/.test(n) ? n + ' ' + last[last.length - 1] : n); });
+      });
+      if (!title) title = !people.length ? '' : people.length === 1 ? people[0] : people.length === 2 ? people[0] + ' and ' + people[1] : people[0] + ' and ' + (people.length - 1) + ' others';
+      return title ? { name: title, people: people, plus: plus } : null;
+    }).filter(Boolean);
+  }
+
   /* ---------- CSV ---------- */
 
   // Text that starts like a formula gets a leading apostrophe so Excel shows it instead of running it.
@@ -537,6 +725,30 @@
     return toCSV(rows);
   }
 
+  function monthsCSV(state) {
+    var c = cashByMonth(state), b = budget(state), rows = [['Month', 'Paid', 'Due', 'Total', 'Running total', 'Who has to pay what is due']];
+    c.rows.forEach(function (r) { rows.push([r.month, num(r.paid), num(r.due), num(r.paid + r.due), num(r.running), r.who.map(function (w) { return w.name + ' ' + decimal(w.amount); }).join('; ')]); });
+    rows.push(['Payments with no due date', num(0), num(c.undated), num(c.undated), num(c.dated + c.undated), ''], ['Not scheduled yet', num(0), num(b.items.unscheduled), num(b.items.unscheduled), num(b.total.expected), '']);
+    rows.push(['TOTAL', num(c.paid), num(c.due + c.undated + b.items.unscheduled), num(b.total.expected), '', '']);
+    return toCSV(rows);
+  }
+  function historyCSV(state) {
+    var rows = [['When', 'What', 'Change', 'From', 'To', 'Expected cost afterwards']];
+    function cell(l, v) { return v === null ? '' : l.unit === 'money' ? num(v) : l.unit === 'count' ? { n: String(v) } : v; }
+    state.log.forEach(function (l) { var d = new Date(l.at); rows.push([todayISO(d) + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2), l.name, l.what, cell(l, l.from), cell(l, l.to), num(l.total)]); });
+    return toCSV(rows);
+  }
+  // One row for each envelope, with the address split into columns for printed labels.
+  function addressesCSV(state) {
+    var rows = [['Household', 'Guests', 'Address 1', 'Address 2', 'Address 3', 'Address 4', 'Invitation sent']];
+    state.households.forEach(function (h) {
+      var a = h.address.split(/\r\n?|\n/).map(function (x) { return x.trim(); }).filter(Boolean), who = state.guests.filter(function (g) { return g.householdId === h.id; });
+      if (a.length > 4) a = a.slice(0, 3).concat(a.slice(3).join(', '));
+      rows.push([h.name, who.map(function (g) { return g.name || (g.plusOne ? 'Guest' : ''); }).filter(Boolean).join(', '), a[0] || '', a[1] || '', a[2] || '', a[3] || '', h.inviteSent ? 'Yes' : 'No']);
+    });
+    return toCSV(rows);
+  }
+
   function honeymoonCSV(state) {
     var rows = [['Type', 'Item', 'Date', 'Planned', 'Booked price', 'Expected cost', 'Paid', 'Still owed', 'Difference (planned minus expected)', 'Balance due', 'Confirmation', 'Notes']], t = tripTotals(state);
     state.honeymoon.items.forEach(function (i) {
@@ -589,7 +801,8 @@
     tripFigures: tripFigures, tripTotals: tripTotals, tipBase: tipBase, tipAmount: tipAmount, tipTotals: tipTotals, syncTips: syncTips,
     splitEvenly: splitEvenly, sharedTotals: sharedTotals, registryFigures: registryFigures, registryTotals: registryTotals,
     addDays: addDays, weddingWeek: weddingWeek, forecastOpens: forecastOpens, pastDates: pastDates, pastSummary: pastSummary, temperature: temperature, rainfall: rainfall, wordCount: wordCount,
-    honeymoonCSV: honeymoonCSV, tipsCSV: tipsCSV, sharedCSV: sharedCSV,
+    cashByMonth: cashByMonth, moneyLog: moneyLog, quoteTotal: quoteTotal, compareVendors: compareVendors, calendar: calendar, ics: ics, dayClock: dayClock, nowNext: nowNext, readHouseholds: readHouseholds,
+    monthsCSV: monthsCSV, historyCSV: historyCSV, addressesCSV: addressesCSV, honeymoonCSV: honeymoonCSV, tipsCSV: tipsCSV, sharedCSV: sharedCSV,
     sortEvents: sortEvents, KIND_LABEL: KIND_LABEL, BASIS_LABEL: BASIS_LABEL
   };
 })(typeof window !== 'undefined' ? window : globalThis);

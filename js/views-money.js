@@ -7,10 +7,11 @@
 
   App.views.budget = function (part) {
     var S = App.S, b = Calc.budget(S);
-    if (part !== 'table' && part !== 'payers') part = '';
-    var body = [App.seg('budget', part, [['', 'Categories'], ['table', 'Full table'], ['payers', 'Who pays']])];
+    if (part !== 'table' && part !== 'payers' && part !== 'history') part = '';
+    var body = [App.seg('budget', part, [['', 'Categories'], ['table', 'Table'], ['payers', 'Who pays'], ['history', 'History']])];
     if (part === 'payers') body = body.concat(payersView(b));
     else if (part === 'table') body = body.concat(tableView(b));
+    else if (part === 'history') body = body.concat(historyView());
     else body = body.concat(categoriesView(b));
     return { title: 'Budget', body: body, action: btn('Add item', function () { App.itemForm(null); }, 'primary', 'add-item') };
   };
@@ -21,12 +22,14 @@
   }
 
   function totalsBlock(b) {
-    var t = b.total, ct = b.contingency;
-    return h('section', { class: 'block' }, h('div', { class: 'block-head' }, h('h2', null, 'Totals'), btn('Set contingency', contingencyForm, 'quiet', 'contingency')),
+    var t = b.total, ct = b.contingency, lim = b.limit;
+    return h('section', { class: 'block' }, h('div', { class: 'block-head' }, h('h2', null, 'Totals'), btn('Limit and contingency', App.limitForm, 'quiet', 'contingency')),
       App.ledger([
         ['Planned items', money(b.items.planned)],
         [contingencyName(), money(ct.amount)],
         ['Total budget', money(t.planned), 'total'],
+        lim.amount === null ? null : ['Most you want to spend', money(lim.amount), 'gap'],
+        lim.amount === null ? null : [lim.left < 0 ? 'Planned past your limit' : 'Room under your limit', money(lim.left), '', lim.left < 0 ? 'over' : ''],
         ['Expected cost', money(t.expected), 'gap'],
         [t.difference < 0 ? 'Over budget' : 'Left in the budget', money(t.difference), '', t.difference < 0 ? 'over' : ''],
         ['Paid so far', money(t.paid), 'gap'],
@@ -64,7 +67,7 @@
 
   function exportBtn() { return btn('Export budget to CSV', function () { App.exportCSV('budget'); }, '', 'csv-budget'); }
   App.exportCSV = function (kind) {
-    var make = { budget: Calc.budgetCSV, payments: Calc.paymentsCSV, guests: Calc.guestsCSV, honeymoon: Calc.honeymoonCSV, tips: Calc.tipsCSV, 'paid-back': Calc.sharedCSV };
+    var make = { budget: Calc.budgetCSV, payments: Calc.paymentsCSV, months: Calc.monthsCSV, history: Calc.historyCSV, addresses: Calc.addressesCSV, guests: Calc.guestsCSV, honeymoon: Calc.honeymoonCSV, tips: Calc.tipsCSV, 'paid-back': Calc.sharedCSV };
     var text = make[kind](App.S, App.today());
     UI.saveFile('wedding-' + kind + '-' + App.today() + '.csv', 'text/csv', text).then(function (r) { if (r === 'downloaded') UI.toast('CSV file created. It opens in Excel.'); });
   };
@@ -112,12 +115,27 @@
             return h('tr', null, h('th', { scope: 'row' }, c.category.name), cell(money(x.planned)), cell(x.quotedItems ? money(x.quoted) : '–'), cell(x.actualItems ? money(x.actual) : '–'), cell(money(x.expected)), cell(money(x.paid)), diff(x.owed), diff(x.difference));
           }), h('tr', null, h('th', { scope: 'row' }, 'Contingency'), cell(money(ct)), cell('–'), cell('–'), cell(money(0)), cell(money(0)), cell(money(0)), diff(ct))),
           h('tfoot', null, h('tr', null, h('th', { scope: 'row' }, 'Total'), cell(money(t.planned)), cell(money(t.quoted)), cell(money(t.actual)), cell(money(t.expected)), cell(money(t.paid)), diff(t.owed), diff(t.difference))))),
-        h('div', { class: 'actions' }, exportBtn())),
+        h('div', { class: 'actions' }, exportBtn(), btn('Print a report', function () { App.print('budget'); }, '', 'print-budget'), btn('Save as a page', function () { App.savePaper('budget'); }, '', 'page-budget'))),
       h('section', { class: 'block' }, h('h2', null, 'How firm the expected cost is'), App.ledger([
         ['From final bills', money(b.basis.actual)], ['From quotes', money(b.basis.quoted)], ['From your plan only', money(b.basis.planned)], ['Expected cost', money(t.expected), 'total']])),
       checksBlock(b), termsBlock()
     ]);
   }
+
+  // A report on paper: the summary, every item, and what is still to be paid.
+  App.papers.budget = function () {
+    var S = App.S, b = Calc.budget(S), t = b.total, today = App.today(), open = Calc.sortPayments(S.payments).filter(function (p) { return !p.paidOn; }), due = Calc.sum(open, Calc.signed);
+    var rows = [];
+    b.categories.forEach(function (c) { c.rows.forEach(function (r) { var f = r.fig; rows.push([c.category.name, r.item.name, money(f.planned), money(f.expected), money(f.paid), money(f.owed), money(f.difference)]); }); });
+    if (b.contingency.amount) rows.push(['Contingency', '', money(b.contingency.amount), money(0), money(0), money(0), money(b.contingency.amount)]);
+    rows.push({ sum: ['Total', '', money(t.planned), money(t.expected), money(t.paid), money(t.owed), money(t.difference)] });
+    return { title: 'Wedding budget', file: 'wedding-budget-report', nodes: [
+      h('h1', null, 'Wedding budget'), h('p', null, [S.settings.names, 'As of ' + App.date(today)].filter(Boolean).join(' · ')),
+      App.paperTable(['Summary', ''], [b.limit.amount === null ? null : ['Most you want to spend', money(b.limit.amount)], ['Total budget', money(t.planned)], ['Expected cost', money(t.expected)], [t.difference < 0 ? 'Over budget' : 'Left in the budget', money(t.difference)], ['Paid so far', money(t.paid)], ['Still owed', money(t.owed)]].filter(Boolean), [1]),
+      h('h2', null, 'By item'), App.paperTable(['Category', 'Item', 'Planned', 'Expected', 'Paid', 'Owed', 'Difference'], rows, [2, 3, 4, 5, 6], 'wide'),
+      open.length ? [h('h2', null, 'Payments still to make'), App.paperTable(['Due', 'To', 'Type', 'Amount'], open.map(function (p) { return [p.due ? App.date(p.due) : 'No date', App.paymentTitle(p), Calc.KIND_LABEL[p.kind], money(Calc.signed(p))]; }).concat({ sum: ['Total', '', '', money(due)] }), [3])] : null
+    ] };
+  };
 
   function checksBlock(b) {
     var good = b.checks.filter(function (c) { return c.ok; }).length, all = good === b.checks.length;
@@ -137,6 +155,7 @@
       ['Paid', 'Payments marked paid, less refunds.'],
       ['Still owed', 'Expected cost minus paid. Items with only a plan are included, because you still expect to pay them.'],
       ['Difference', 'Planned minus expected cost. In parentheses, it is over plan.'],
+      ['Most you want to spend', 'Your ceiling. It is compared with the total budget, so you can see how much room is left.'],
       ['Contingency', 'Money set aside for surprises. It is part of the total budget but is never counted as a cost.']
     ];
     return h('section', { class: 'block' }, h('details', { class: 'more' }, h('summary', null, 'How the numbers work'), h('dl', { class: 'terms small' }, T.map(function (t) { return [h('dt', null, t[0]), h('dd', null, t[1])]; }))));
@@ -184,20 +203,43 @@
     });
   }
 
-  function contingencyForm() {
+  App.limitForm = function () {
     var c = App.S.settings.contingency;
     UI.form({
-      title: 'Contingency', fields: [
-        { key: 'mode', label: 'Set it as', type: 'select', value: c.mode, options: [{ value: 'percent', label: 'A percentage of planned items' }, { value: 'amount', label: 'A fixed amount' }] },
+      title: 'Limit and contingency', fields: [
+        { key: 'limit', label: 'Most you want to spend in total', type: 'money', value: App.S.settings.limit, help: 'Your ceiling for the whole wedding. The honeymoon has its own.' },
+        { type: 'live' },
+        { key: 'about', type: 'note', label: 'Contingency is money you set aside for surprises. It is part of the total budget.' },
+        { key: 'mode', label: 'Set the contingency as', type: 'select', value: c.mode, options: [{ value: 'percent', label: 'A percentage of planned items' }, { value: 'amount', label: 'A fixed amount' }] },
         { key: 'percent', label: 'Percentage', type: 'percent', value: c.mode === 'percent' ? c.value : null, show: function (v) { return v.mode === 'percent'; } },
         { key: 'amount', label: 'Amount', type: 'money', value: c.mode === 'amount' ? c.value : null, show: function (v) { return v.mode === 'amount'; } }
       ],
       live: function (v) {
         var planned = Calc.budget(App.S).items.planned, r = v.mode === 'percent' ? Calc.percentOf(planned, v.percent || 0) : v.amount || 0;
-        return [money(planned) + ' planned + ' + money(r) + ' contingency = ' + money(planned + r) + ' total budget'];
+        var left = v.limit === null ? null : v.limit - planned - r;
+        return [money(planned) + ' planned + ' + money(r) + ' contingency = ' + money(planned + r) + ' total budget'].concat(left === null ? [] : left < 0 ? money(-left) + ' past your limit' : money(left) + ' of room under your limit');
       },
-      onSubmit: function (v) { App.change(function (S) { S.settings.contingency = { mode: v.mode, value: v.mode === 'percent' ? v.percent : v.amount }; }, 'Contingency saved'); }
+      onSubmit: function (v) { App.change(function (S) { S.settings.limit = v.limit; S.settings.contingency = { mode: v.mode, value: v.mode === 'percent' ? v.percent : v.amount }; }, 'Saved'); }
     });
+  };
+
+  /* ---------- history ---------- */
+
+  function logValue(l, v) { return v === null ? '' : l.unit === 'money' ? money(v) : l.unit === 'date' ? App.date(v) : String(v); }
+  function historyView() {
+    var log = App.S.log, all = App.ui.allHistory, list = log.slice(all ? 0 : -60).reverse(), days = [];
+    if (!log.length) return [h('div', { class: 'notice' }, h('h2', null, 'Nothing has changed yet'), h('p', null, 'Every change to a price, a payment, your limit or your headcount is listed here with its date, so you can see when a number moved and why the total is what it is.'))];
+    list.forEach(function (l) {
+      var d = Calc.todayISO(new Date(l.at));
+      if (!days.length || days[days.length - 1].day !== d) days.push({ day: d, list: [] });
+      days[days.length - 1].list.push(l);
+    });
+    return [h('p', { class: 'muted' }, 'Every change to the money, newest first. The amount on the right is the expected cost after that change.')].concat(days.map(function (d) {
+      return h('section', { class: 'block' }, h('h2', null, App.longDate(d.day)), h('ul', { class: 'rows' }, d.list.map(function (l) {
+        var from = logValue(l, l.from), to = logValue(l, l.to);
+        return h('li', { class: 'row' }, h('span', { class: 'main' }, h('b', null, l.name), h('span', { class: 'num' }, l.what + (from && to ? ': ' + from + ' to ' + to : to ? ': ' + to : from ? ': was ' + from : ''))), h('span', { class: 'end num' }, money(l.total)));
+      })));
+    }), [h('div', { class: 'actions' }, !all && log.length > 60 ? btn('Show all ' + log.length, function () { App.ui.allHistory = true; App.render(); }) : null, btn('Export history to CSV', function () { App.exportCSV('history'); }))]);
   }
 
   function editCategories() {
@@ -329,7 +371,28 @@
 
   /* ================= Payments ================= */
 
-  App.views.payments = function () {
+  App.views.payments = function (part) {
+    if (part !== 'months') part = '';
+    var seg = App.S.payments.length ? App.seg('payments', part, [['', 'What is due'], ['months', 'Month by month']]) : null, view = part && seg ? monthsView() : dueView();
+    return { title: 'Payments', action: btn('Add payment', function () { App.paymentForm(null); }, 'primary', 'add-payment'), body: [seg].concat(view) };
+  };
+
+  function monthsView() {
+    var S = App.S, c = Calc.cashByMonth(S), b = Calc.budget(S), now = App.today().slice(0, 7);
+    function row(name, paid, due, run, late) { return h('tr', null, h('th', { scope: 'row' }, name), h('td', null, paid ? money(paid) : '–'), h('td', { class: late ? 'over' : '' }, due ? money(due) : '–'), h('td', null, money(run))); }
+    return [h('section', { class: 'block' }, h('p', { class: 'muted small' }, 'When the money leaves. Paid amounts sit in the month they were paid, the rest in the month they are due.'),
+      h('div', { class: 'scroller', tabindex: '0', role: 'region', 'aria-label': 'Money by month' }, h('table', { class: 'fit' },
+        h('thead', null, h('tr', null, ['Month', 'Paid', 'Due', 'So far'].map(function (x) { return h('th', { scope: 'col' }, x); }))),
+        h('tbody', null, c.rows.map(function (r) { return row(App.shortMonth(r.month), r.paid, r.due, r.running, r.due && r.month < now); }),
+          c.undated ? row('No due date', 0, c.undated, c.dated + c.undated) : null, b.items.unscheduled ? row('Not scheduled', 0, b.items.unscheduled, b.total.expected) : null),
+        h('tfoot', null, row('Expected', c.paid, c.due + c.undated + b.items.unscheduled, b.total.expected))))),
+      S.payers.length && c.rows.some(function (r) { return r.who.length; }) ? h('section', { class: 'block' }, h('h2', null, 'Who needs it, and when'), h('p', { class: 'muted small' }, 'Unpaid payments only, shared out by who pays for each item.'), c.rows.filter(function (r) { return r.who.length; }).map(function (r) {
+        return [h('h3', { class: 'section-title' }, App.month(r.month)), App.ledger(r.who.map(function (w) { return [w.name, money(w.amount)]; }))];
+      })) : null,
+      h('div', { class: 'actions' }, btn('Export months to CSV', function () { App.exportCSV('months'); }))];
+  }
+
+  function dueView() {
     var S = App.S, today = App.today(), t = Calc.paymentTotals(S, today), sorted = Calc.sortPayments(S.payments), b = Calc.budget(S);
     var open = sorted.filter(function (p) { return !p.paidOn; }), paid = sorted.filter(function (p) { return p.paidOn; });
     var groups = [];
@@ -339,9 +402,7 @@
       groups[groups.length - 1].list.push(p);
     });
     var loose = b.rows.filter(function (r) { return r.fig.unscheduled > 0 && (r.fig.basis === 'quoted' || r.fig.basis === 'actual'); });
-    return {
-      title: 'Payments', action: btn('Add payment', function () { App.paymentForm(null); }, 'primary', 'add-payment'),
-      body: [
+    return [
         S.payments.length ? h('section', { class: 'block' }, App.ledger([
           t.overdueCount ? ['Overdue (' + t.overdueCount + ')', money(t.overdue), '', 'over'] : null,
           ['Due in the next 30 days', money(t.next30)], ['All unpaid payments', money(t.unpaid)], ['Paid so far', money(t.paid)]])) :
@@ -352,9 +413,8 @@
         }))) : null,
         paid.length ? h('section', { class: 'block' }, h('details', { class: 'more', open: !!App.ui.open.paid, ontoggle: function (e) { App.ui.open.paid = e.target.open; } }, h('summary', null, 'Paid (' + paid.length + ')'), h('ul', { class: 'rows' }, paid.map(function (p) { return h('li', null, paymentRow(p)); })))) : null,
         S.payments.length ? h('div', { class: 'actions' }, btn('Export payments to CSV', function () { App.exportCSV('payments'); })) : null
-      ]
-    };
-  };
+      ];
+  }
 
   App.paymentTitle = function (p) {
     var it = Calc.find(App.S.items, p.itemId), v = it && Calc.nameOf(App.S.vendors, it.vendorId);
@@ -380,7 +440,7 @@
   function paymentRow(p, inSheet) {
     var S = App.S, it = Calc.find(S.items, p.itemId), st = Calc.paymentStatus(p, App.today()), title = App.paymentTitle(p), kind = Calc.KIND_LABEL[p.kind];
     var sub = [kind, !inSheet && it && it.name !== title ? it.name : ''].filter(Boolean).join(' · ');
-    var when = st === 'paid' ? 'Paid ' + App.date(p.paidOn) + (p.payerId ? ' by ' + Calc.nameOf(S.payers, p.payerId) : '') : p.due ? 'Due ' + App.date(p.due) : 'No due date';
+    var when = (st === 'paid' ? 'Paid ' + App.date(p.paidOn) + (p.payerId ? ' by ' + Calc.nameOf(S.payers, p.payerId) : '') : p.due ? 'Due ' + App.date(p.due) : 'No due date') + (p.photos && p.photos.length ? ' · ' + App.plural(p.photos.length, 'photo') : '');
     return h('div', { class: 'row' },
       h('button', { type: 'button', class: 'tick', role: 'checkbox', 'aria-checked': st === 'paid' ? 'true' : 'false', 'aria-label': 'Paid: ' + title + ', ' + kind, 'data-key': 'pt-' + p.id,
         onclick: function () { if (st === 'paid') notPaid(p); else App.markPaid(p.id); } }),
@@ -412,7 +472,9 @@
         { key: 'paidOn', label: 'Paid on', type: 'date', value: p.paidOn || App.today(), show: function (v) { return v.paid; } },
         { key: 'payerId', label: 'Paid by', type: 'select', value: p.payerId || (!pay && first && first.split.length === 1 ? first.split[0].payerId : ''), options: [{ value: '', label: 'Not recorded' }].concat(S.payers.map(function (x) { return { value: x.id, label: x.name }; })), show: function () { return S.payers.length > 0; } },
         { key: 'method', label: 'How it is paid', value: p.method, placeholder: 'Card, check, transfer' },
-        { key: 'notes', label: 'Notes', type: 'textarea', value: p.notes, rows: 2 }
+        { key: 'notes', label: 'Notes', type: 'textarea', value: p.notes, rows: 2 },
+        { key: 'kept', type: 'node', make: function () { return p.photos && p.photos.length ? [h('p', { class: 'label' }, 'Receipts and invoices'), App.thumbs('payments', p.id)] : null; }, show: function () { return !!(p.photos && p.photos.length); } },
+        { key: 'files', label: p.photos && p.photos.length ? 'Add more photos' : 'Photo of the receipt or invoice', type: 'file', accept: 'image/*', multiple: true, help: 'Kept on this device and in your backups.', show: function () { return !App.noPhotos; } }
       ],
       live: function (v) {
         var it = Calc.find(S.items, v.itemId);
@@ -437,6 +499,7 @@
         return e;
       },
       onSubmit: function (v) {
+        var id = pay ? p.id : Store.uid();
         App.change(function (S) {
           var vendor = App.vendorFrom(S, v), it = Calc.find(S.items, v.itemId);
           if (!it) {
@@ -446,8 +509,9 @@
           }
           it.vendorId = vendor;
           var next = { itemId: it.id, kind: v.kind, amount: v.amount, due: v.due, paidOn: v.paid ? v.paidOn : null, payerId: v.payerId || null, method: v.method, notes: v.notes };
-          if (pay) Object.assign(Calc.find(S.payments, p.id), next); else S.payments.push(Object.assign({ id: Store.uid() }, next));
+          if (pay) Object.assign(Calc.find(S.payments, p.id), next); else S.payments.push(Object.assign({ id: id, tipId: null, photos: [] }, next));
         }, 'Payment saved');
+        App.attach('payments', id, v.files);
       },
       remove: pay ? { run: function (close) { close(); App.change(function (S) { App.remove(S.payments, p.id); }, 'Payment deleted', true); } } : null
     });
@@ -458,52 +522,121 @@
   var STATUS = { considering: 'Considering', contacted: 'Contacted', quoted: 'Quote received', booked: 'Booked', done: 'All done', passed: 'Not using' };
   var ORDER = ['booked', 'quoted', 'contacted', 'considering', 'done', 'passed'];
 
-  App.views.vendors = function () {
-    var S = App.S;
+  App.views.vendors = function (part) {
+    var S = App.S, action = btn('Add vendor', function () { vendorForm(null); }, 'primary', 'add-vendor');
+    if (part !== 'compare') part = '';
+    var seg = S.vendors.length > 1 ? App.seg('vendors', part, [['', 'All vendors'], ['compare', 'Compare quotes']]) : null;
+    if (part && seg) return { title: 'Vendors', action: action, body: [seg].concat(compareView()) };
     return {
-      title: 'Vendors', action: btn('Add vendor', function () { vendorForm(null); }, 'primary', 'add-vendor'),
-      body: S.vendors.length ? ORDER.map(function (st) {
+      title: 'Vendors', action: action,
+      body: S.vendors.length ? [seg].concat(ORDER.map(function (st) {
         var list = S.vendors.filter(function (v) { return v.status === st; });
         return list.length ? h('section', { class: 'block' }, h('h2', null, STATUS[st]), h('ul', { class: 'rows' }, list.map(function (v) {
           var owed = Calc.sum(S.items.filter(function (i) { return i.vendorId === v.id; }), function (i) { return Calc.itemFigures(i, S).owed; });
+          var quote = owed ? null : Calc.quoteTotal(v, S), each = !owed && quote === null && v.quote !== null;
           return h('li', null, h('button', { type: 'button', class: 'row', 'data-key': 'v-' + v.id, onclick: function () { App.vendorSheet(v.id); } },
-            h('span', { class: 'main' }, h('b', null, v.name), h('span', null, [v.service, v.signed ? 'contract signed' : ''].filter(Boolean).join(' · ') || 'No details yet')), h('span', { class: 'end num' }, owed ? [money(owed), h('span', null, owed < 0 ? 'overpaid' : 'owed')] : '')));
+            h('span', { class: 'main' }, h('b', null, v.name), h('span', null, [v.service, v.signed ? 'contract signed' : ''].filter(Boolean).join(' · ') || 'No details yet')), h('span', { class: 'end num' }, owed ? [money(owed), h('span', null, owed < 0 ? 'overpaid' : 'owed')] : st !== 'done' && (quote !== null || each) ? [money(each ? v.quote : quote), h('span', null, each ? 'per guest' : 'quote')] : '')));
         }))) : null;
-      }) : h('div', { class: 'notice' }, h('h2', null, 'No vendors yet'), h('p', null, 'Keep each vendor’s contact details, what is included, contract notes and status here. Costs and payments link to them from the budget.'))
+      })) : h('div', { class: 'notice' }, h('h2', null, 'No vendors yet'), h('p', null, 'Keep each vendor’s contact details, what is included, contract notes and status here. Costs and payments link to them from the budget.'))
     };
   };
+
+  function compareView() {
+    var S = App.S, groups = Calc.compareVendors(S), n = Calc.headcount(S).count;
+    if (!groups.length) return [h('div', { class: 'notice' }, h('h2', null, 'Nothing to compare yet'), h('p', null, 'Add two or more vendors with the same words under “What they do”, such as Photography, and put in what each one quoted. They line up here with the difference in price.'))];
+    var each = groups.some(function (g) { return g.list.some(function (x) { return x.vendor.quoteBasis === 'guest' && x.vendor.quote !== null; }); });
+    return [!each ? null : n ? h('p', { class: 'muted' }, 'Quotes for each guest are worked out for today’s headcount of ' + n + '.') : h('div', { class: 'notice' }, h('p', null, 'Some quotes are for each guest. Add the number of guests you expect to compare them.'), h('div', { class: 'actions' }, btn('Set the guest count', App.headcountForm, 'primary', 'cq-count')))].concat(groups.map(function (g) {
+      return h('section', { class: 'block' }, h('h2', null, g.service), h('ul', { class: 'rows' }, g.list.map(function (x) {
+        var v = x.vendor;
+        return h('li', { class: 'compare' }, h('button', { type: 'button', class: 'row', 'data-key': 'cq-' + v.id, onclick: function () { App.vendorSheet(v.id); } },
+          h('span', { class: 'main' }, h('b', null, v.name), h('span', null, STATUS[v.status]), v.included ? h('span', { class: 'pre' }, v.included) : null),
+          h('span', { class: 'end num' }, x.total === null ? v.quote === null ? h('span', null, 'no quote yet') : [money(v.quote), h('span', null, 'per guest')] : [money(x.total), v.quoteBasis === 'guest' ? h('span', null, money(v.quote) + ' each') : null, h('span', null, x.above === 0 ? 'lowest' : money(x.above) + ' more')])),
+          x.total === null || v.status === 'booked' || v.status === 'done' ? null : h('button', { type: 'button', class: 'btn', 'data-key': 'uq-' + v.id, 'aria-label': 'Choose ' + v.name, onclick: function () { useQuote(v, g); } }, 'Choose'));
+      })));
+    }), [h('p', { class: 'muted small' }, 'The lowest price is not always the best one. Check what each quote includes, and whether tax, service and travel are in it.')]);
+  }
+
+  // Books a vendor and puts their quote into the budget in one step.
+  function useQuote(v, g) {
+    var S = App.S, n = Calc.headcount(S).count, options = [{ value: '', label: 'Leave the budget as it is' }], word = g.service.toLowerCase();
+    function free(i) { return !i.vendorId && !isTips(i) && (i.name.toLowerCase() === word || Calc.nameOf(S.categories, i.categoryId).toLowerCase() === word); }
+    var near = S.items.filter(function (i) { return i.vendorId === v.id && !isTips(i); })[0] || S.items.filter(free)[0];
+    var cat = S.categories.filter(function (c) { var k = c.name.toLowerCase(); return k.indexOf(word) >= 0 || word.indexOf(k) >= 0; })[0];
+    S.categories.forEach(function (c) { options.push({ group: c.name, options: S.items.filter(function (i) { return i.categoryId === c.id && !isTips(i); }).map(function (i) { return { value: i.id, label: i.name }; }).concat([{ value: '+new:' + c.id, label: 'New item in ' + c.name }]) }); });
+    var others = g.list.map(function (x) { return x.vendor; }).filter(function (o) { return o.id !== v.id && o.status !== 'passed'; });
+    // A plan made as one total cannot turn into a price for each guest, or the other way round, so those become plain totals.
+    function fits(it) { return !it || it.basis === v.quoteBasis || (it.planned === null && it.quoted === null && it.actual === null); }
+    UI.form({
+      title: 'Choose ' + v.name, submit: 'Choose', fields: [
+        { key: 'itemId', label: 'Put the quote on this budget item', type: 'select', value: near ? near.id : cat ? '+new:' + cat.id : '', options: options }, { type: 'live' },
+        { key: 'others', label: others.length === 1 ? 'Mark ' + others[0].name + ' as not using' : 'Mark the other ' + others.length + ' as not using', type: 'check', value: true, show: function () { return others.length > 0; } }],
+      live: function (x) {
+        if (!x.itemId) return ['They will be marked as booked. The budget does not change.'];
+        var it = Calc.find(S.items, x.itemId), total = money(Calc.quoteTotal(v, S)), out = [];
+        if (v.quoteBasis === 'guest') out.push(fits(it) ? 'Quoted: ' + money(v.quote) + ' for each guest, ' + total + ' for ' + n + ' guests today.' : 'This item has one fixed plan, so the quote goes in as ' + total + ' for ' + n + ' guests. It will not move with the headcount.');
+        else { out.push('Quoted: ' + total + '.'); if (!fits(it) && it.planned !== null) out.push('This item’s plan for each guest becomes one total, ' + money(Calc.itemFigures(it, S).planned) + '.'); }
+        if (it && it.actual !== null) out.push('This item already has a final bill, which stays the expected cost.');
+        else if (it && it.quoted !== null) out.push('This replaces the quote already there.');
+        return out;
+      },
+      onSubmit: function (x) {
+        App.change(function (S) {
+          var it = Calc.find(S.items, x.itemId);
+          Calc.find(S.vendors, v.id).status = 'booked';
+          if (x.others) others.forEach(function (o) { Calc.find(S.vendors, o.id).status = 'passed'; });
+          if (!x.itemId) return;
+          if (!it) { it = { id: Store.uid(), name: g.service, categoryId: x.itemId.slice(5), vendorId: null, basis: v.quoteBasis, planned: null, quoted: null, actual: null, split: [], notes: '' }; S.items.push(it); }
+          it.vendorId = v.id;
+          if (fits(it)) { it.basis = v.quoteBasis; it.quoted = v.quote; }
+          else if (v.quoteBasis === 'guest') it.quoted = Calc.quoteTotal(v, S);
+          else { if (it.planned !== null) it.planned = Calc.itemFigures(it, S).planned; it.basis = 'fixed'; it.quoted = v.quote; }
+        }, v.name + ' is booked', true);
+      }
+    });
+  }
 
   App.vendorSheet = function (id) {
     UI.sheet(function () { var v = Calc.find(App.S.vendors, id); return v ? v.name : ''; }, function () {
       var S = App.S, v = Calc.find(S.vendors, id);
       if (!v) return null;
       var items = S.items.filter(function (i) { return i.vendorId === id; }), pays = Calc.sortPayments(S.payments.filter(function (p) { return items.some(function (i) { return i.id === p.itemId; }); }));
-      var web = v.website && App.webLink(v.website);
+      var web = v.website && App.webLink(v.website), soon = S.appointments.filter(function (a) { return a.vendorId === id; }).sort(function (a, b) { return a.date + a.time < b.date + b.time ? -1 : 1; });
       function text(label, t) { return t ? [h('h3', { class: 'section-title' }, label), h('p', { class: 'pre' }, t)] : null; }
       return h('div', null,
         h('p', null, h('span', { class: 'tag' }, STATUS[v.status]), ' ', v.signed ? h('span', { class: 'tag' }, 'Contract signed') : null),
         h('p', { class: 'muted' }, [v.service, v.contact].filter(Boolean).join(' · ')),
         h('div', { class: 'actions' }, v.phone ? h('a', { class: 'btn', href: 'tel:' + v.phone.replace(/[^\d+*#,]/g, '') }, 'Call') : null, v.email ? h('a', { class: 'btn', href: 'mailto:' + encodeURIComponent(v.email).replace('%40', '@') }, 'Email') : null, web ? h('a', { class: 'btn', href: web, target: '_blank', rel: 'noopener noreferrer' }, 'Website') : null, btn('Edit vendor', function () { vendorForm(v); }, 'primary', 'edit-vendor')),
+        v.quote === null ? null : h('p', null, 'Quoted ' + (v.quoteBasis !== 'guest' ? money(v.quote) : money(v.quote) + ' for each guest' + (Calc.quoteTotal(v, S) === null ? '' : ', or ' + money(Calc.quoteTotal(v, S)) + ' for ' + Calc.headcount(S).count)) + '.'),
         text('What is included', v.included), text('Contract notes', v.contract),
+        h('h3', { class: 'section-title' }, 'Contract and other papers'), App.thumbs('vendors', id) || h('p', { class: 'empty' }, 'No photos yet.'), App.noPhotos ? null : h('div', { class: 'actions' }, btn('Add photos', function () { photosForm(id); }, '', 'v-photos')),
+        h('h3', { class: 'section-title' }, 'Appointments'), soon.length ? h('ul', { class: 'rows' }, soon.map(function (a) { return h('li', null, h('button', { type: 'button', class: 'row', 'data-key': 'va-' + a.id, onclick: function () { App.appointmentForm(a); } }, h('span', { class: 'main' }, h('b', null, a.title), h('span', null, [App.date(a.date), App.time(a.time), a.where].filter(Boolean).join(' · '))))); })) : h('p', { class: 'empty' }, 'None yet.'),
+        h('div', { class: 'actions' }, btn('Add appointment', function () { App.appointmentForm(null, { vendorId: id }); }, '', 'v-appt')),
         h('h3', { class: 'section-title' }, 'Costs'),
         items.length ? h('ul', { class: 'rows' }, items.map(function (i) { return h('li', null, itemRow({ item: i, fig: Calc.itemFigures(i, S) })); })) : h('p', { class: 'empty' }, 'Choose this vendor on a budget item to see its costs here.'),
         pays.length ? [h('h3', { class: 'section-title' }, 'Payments'), h('ul', { class: 'rows' }, pays.map(function (p) { return h('li', null, paymentRow(p, true)); }))] : null);
     });
   };
 
+  function photosForm(id) {
+    UI.form({ title: 'Add photos', fields: [{ key: 'files', label: 'Photos of a contract, quote or menu', type: 'file', accept: 'image/*', multiple: true, help: 'Kept on this device and in your backups. A PDF cannot be added, but a screenshot of one can.' }],
+      check: function (v) { return v.files.length ? {} : { files: 'Choose at least one photo.' }; }, onSubmit: function (v) { App.attach('vendors', id, v.files); } });
+  }
+
   function vendorForm(v) {
-    var x = v || { name: '', service: '', status: 'considering', contact: '', phone: '', email: '', website: '', included: '', contract: '', signed: false };
+    var x = v || { name: '', service: '', status: 'considering', contact: '', phone: '', email: '', website: '', included: '', contract: '', signed: false, quote: null, quoteBasis: 'fixed' }, jobs = [];
+    App.S.vendors.map(function (y) { return y.service; }).concat(['Venue', 'Catering', 'Photography', 'Video', 'Music', 'Flowers', 'Cake', 'Hair and makeup', 'Officiant', 'Transport', 'Rentals', 'Invitations']).forEach(function (n) { if (n && jobs.indexOf(n) < 0) jobs.push(n); });
     UI.form({
       title: v ? 'Edit vendor' : 'Add a vendor', focus: v ? null : 'name',
       fields: [
-        { key: 'name', label: 'Business name', value: x.name, required: true, caps: 'words' }, { key: 'service', label: 'What they do', value: x.service, caps: 'sentences', placeholder: 'Photography, music, flowers' },
+        { key: 'name', label: 'Business name', value: x.name, required: true, caps: 'words' }, { key: 'service', label: 'What they do', value: x.service, caps: 'sentences', placeholder: 'Photography, music, flowers', suggest: jobs, help: 'Use the same words for vendors you are choosing between. Their quotes then line up under Compare quotes.' },
         { key: 'status', label: 'Status', type: 'select', value: x.status, options: Object.keys(STATUS).map(function (k) { return { value: k, label: STATUS[k] }; }) },
+        { key: 'quote', label: 'Their quote', type: 'money', value: x.quote, help: 'Include tax and service. It stays out of the budget until you choose them.' }, { key: 'quoteBasis', label: 'The quote is', type: 'select', value: x.quoteBasis, options: [{ value: 'fixed', label: 'One total' }, { value: 'guest', label: 'For each guest' }], show: function (n) { return n.quote !== null; } },
         { key: 'contact', label: 'Contact person', value: x.contact, caps: 'words' }, { key: 'phone', label: 'Phone', type: 'tel', value: x.phone }, { key: 'email', label: 'Email', type: 'email', value: x.email }, { key: 'website', label: 'Website', type: 'url', value: x.website },
         { key: 'included', label: 'What is included', type: 'textarea', value: x.included, rows: 4 }, { key: 'contract', label: 'Contract notes', type: 'textarea', value: x.contract, rows: 4, help: 'Cancellation terms, overtime, arrival time, what is not covered.' },
         { key: 'signed', label: 'Contract signed', type: 'check', value: x.signed }
       ],
-      onSubmit: function (n) { App.change(function (S) { if (v) Object.assign(Calc.find(S.vendors, v.id), n); else S.vendors.push(Object.assign({ id: Store.uid() }, n)); }, 'Vendor saved'); },
-      remove: v ? { run: function (close) { close(); App.change(function (S) { S.tips.forEach(function (t) { if (t.vendorId === v.id) { if (t.baseMode === 'vendor') t.base = Calc.tipBase(t, S); t.baseMode = 'custom'; t.vendorId = null; } }); App.remove(S.vendors, v.id); S.items.forEach(function (i) { if (i.vendorId === v.id) i.vendorId = null; }); }, v.name + ' deleted. Its costs and payments stay in the budget.', true); } } : null
+      onSubmit: function (n) { App.change(function (S) { if (v) Object.assign(Calc.find(S.vendors, v.id), n); else S.vendors.push(Object.assign({ id: Store.uid(), photos: [] }, n)); }, 'Vendor saved'); },
+      remove: v ? { run: function (close) { close(); App.change(function (S) { S.tips.forEach(function (t) { if (t.vendorId === v.id) { if (t.baseMode === 'vendor') t.base = Calc.tipBase(t, S); t.baseMode = 'custom'; t.vendorId = null; } }); App.remove(S.vendors, v.id); S.appointments.forEach(function (a) { if (a.vendorId === v.id) a.vendorId = null; }); S.items.forEach(function (i) { if (i.vendorId === v.id) i.vendorId = null; }); }, v.name + ' deleted. Its costs and payments stay in the budget.', true); } } : null
     });
   }
   App.vendorForm = vendorForm;

@@ -1,4 +1,4 @@
-/* photos.js — mood board pictures. They are too big for the plan's own storage, so they get a small
+/* photos.js — mood board pictures, receipts and vendor papers. They are too big for the plan's own storage, so they get a small
    database on this device. Copies are also held in memory so a backup can be made in a single tap. */
 (function (root) {
   'use strict';
@@ -40,12 +40,13 @@
   }
   function clear() { return write(function (s) { s.clear(); }).then(function () { cache = {}; }); }
 
-  // Shrinks a camera photo to about 1200 pixels. Redrawing it also drops hidden details such as where it was taken.
-  function shrink(file) {
+  // Shrinks a camera photo to about 1200 pixels, or a little larger for papers that have to stay readable.
+  // Redrawing it also drops hidden details such as where it was taken.
+  function shrink(file, longest) {
     return new Promise(function (yes, no) {
       var url = URL.createObjectURL(file), img = new Image();
       img.onload = function () {
-        var k = Math.min(1, 1200 / Math.max(img.naturalWidth, img.naturalHeight)), c = root.document.createElement('canvas');
+        var k = Math.min(1, (longest || 1200) / Math.max(img.naturalWidth, img.naturalHeight)), c = root.document.createElement('canvas');
         c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
         var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
         URL.revokeObjectURL(url);

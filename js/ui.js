@@ -47,6 +47,9 @@
     vows: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3M13 20h7',
     weather: 'M8 18h9a3.500 3.500 0 0 0 .500-6.960A5.500 5.500 0 0 0 7 10.500 3.800 3.800 0 0 0 8 18z',
     owed: 'M4 8h14M15 5l3 3-3 3M20 16H6M9 13l-3 3 3 3',
+    calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2',
+    lists: 'M6 4h12v16H6zM9 9h6M9 12h6M9 15h4',
+    find: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l4 4',
     chevron: 'M9 5l7 7-7 7'
   };
   function icon(name, cls) {
@@ -64,11 +67,13 @@
     clearTimeout(toastTimer);
     toastEl = h('div', { class: 'toast', role: 'status' }, h('span', null, message),
       action ? h('button', { type: 'button', onclick: function () { hideToast(); action.run(); } }, action.label) : null);
-    // Sheets sit in the browser's top layer, so a message has to live inside the one on top to be seen.
-    var open = doc.querySelectorAll('dialog[open]');
-    (open.length ? open[open.length - 1] : doc.body).appendChild(toastEl);
+    place();
     toastTimer = setTimeout(hideToast, action ? 9000 : 4500);
   }
+  // Sheets sit in the browser's top layer, so a message has to live inside the one on top to be seen.
+  function place() { var open = doc.querySelectorAll('dialog[open]'); (open.length ? open[open.length - 1] : doc.body).appendChild(toastEl); }
+  // A form that saves and closes hands its message on, so “Saved”, Undo and any warning are not lost with it.
+  function closed(d) { if (toastEl && d.contains(toastEl)) place(); d.remove(); }
   function hideToast() { if (toastEl) { toastEl.remove(); toastEl = null; } }
 
   /* ---------- sheets ---------- */
@@ -84,7 +89,7 @@
       body.replaceChildren(); add(body, [content]); d.scrollTop = top;
     } };
     var api = { close: function () { d.close(); }, redraw: entry.draw };
-    d.addEventListener('close', function () { live = live.filter(function (x) { return x !== entry; }); d.remove(); if (onclose) onclose(); refocus(); });
+    d.addEventListener('close', function () { live = live.filter(function (x) { return x !== entry; }); closed(d); if (onclose) onclose(); refocus(); });
     doc.body.appendChild(d); live.push(entry); remember(); d.showModal(); entry.draw();
     return api;
   }
@@ -104,7 +109,7 @@
     var d = h('dialog', { 'aria-label': o.title },
       h('div', { class: 'sheet-body stack' }, h('h2', null, o.title), (Array.isArray(o.body) ? o.body : [o.body]).map(function (t) { return typeof t === 'string' ? h('p', null, t) : t; })),
       h('div', { class: 'sheet-foot' }, btn(o.no || 'Cancel', function () { d.close(); }), btn(o.yes, function () { d.close(); o.run(); }, o.danger ? 'danger' : 'primary')));
-    d.addEventListener('close', function () { d.remove(); refocus(); });
+    d.addEventListener('close', function () { closed(d); refocus(); });
     doc.body.appendChild(d); remember(); d.showModal();
   }
 
@@ -119,6 +124,7 @@
 
     spec.fields.forEach(function (f) {
       if (f.type === 'live') { body.appendChild(liveBox); return; }
+      if (f.type === 'node') { var box = h('div', { class: 'field' }, f.make()); controls[f.key] = { wrap: box, get: function () { return undefined; } }; body.appendChild(box); return; }
       if (f.type === 'note') { var note = h('p', { class: 'muted small field' }, f.label); controls[f.key] = { wrap: note, get: function () { return undefined; } }; body.appendChild(note); return; }
       body.appendChild(control(f).wrap);
     });
@@ -147,6 +153,7 @@
         input.value = shown(f, f.value);
         wrap = h('div', { class: 'field' + (f.type === 'money' ? ' money' : '') }, h('label', { for: id }, f.label), input, f.help ? h('p', { class: 'help', id: helpId }, f.help) : null, err);
       }
+      if (f.suggest) { input.setAttribute('list', id + '-list'); wrap.appendChild(h('datalist', { id: id + '-list' }, f.suggest.map(function (x) { return h('option', { value: x }); }))); }
       input.addEventListener('input', function () { setError(c, null); if (spec.onChange) spec.onChange(f.key, read().values, set); refresh(); });
       var c = controls[f.key] = { field: f, input: input, wrap: wrap, err: err, get: function () { return parse(f, input); } };
       return c;
@@ -210,7 +217,7 @@
     var title = h('h2', { id: 'form-' + n }, spec.title);
     d = h('dialog', { 'aria-labelledby': 'form-' + n }, h('form', { novalidate: true, onsubmit: submit }, h('div', { class: 'sheet-head' }, title, btn('Cancel', function () { d.close(); }, 'quiet')), body,
       h('div', { class: 'sheet-foot' }, spec.remove ? btn(spec.remove.label || 'Delete', function () { spec.remove.run(function () { d.close(); }); }, 'danger') : null, h('button', { type: 'submit', class: 'btn primary' }, spec.submit || 'Save'))));
-    d.addEventListener('close', function () { d.remove(); refocus(); });
+    d.addEventListener('close', function () { closed(d); refocus(); });
     doc.body.appendChild(d); refresh(); remember(); d.showModal();
     // Leave the keyboard down when editing; bring it up when there is something new to type.
     if (spec.focus && controls[spec.focus]) controls[spec.focus].input.focus(); else { title.tabIndex = -1; title.focus(); title.style.outline = 'none'; }

@@ -19,12 +19,12 @@
     return { title: 'Guests', body: body.concat(part === 'cost' ? costView() : part === 'meals' ? mealsView() : listView()), action: btn('Add household', function () { householdForm(null); }, 'primary', 'add-hh') };
   };
 
-  var FILTERS = [['all', 'All'], ['awaiting', 'Awaiting reply'], ['yes', 'Attending'], ['no', 'Declined'], ['noinvite', 'Invite not sent'], ['thanks', 'Thank-you due']];
+  var FILTERS = [['all', 'All'], ['awaiting', 'Awaiting reply'], ['yes', 'Attending'], ['no', 'Declined'], ['noinvite', 'Invite not sent'], ['noaddress', 'No address'], ['thanks', 'Thank-you due']];
 
   function listView() {
     var S = App.S, c = Calc.guestCounts(S);
     if (!S.households.length) {
-      return [h('div', { class: 'notice' }, h('h2', null, 'No guests yet'), h('p', null, 'Add a household, then type one guest name per line. RSVPs, meals, allergies, gifts and thank-you notes are kept with each one.'))];
+      return [h('div', { class: 'notice' }, h('h2', null, 'No guests yet'), h('p', null, 'Add a household, then type one guest name per line. RSVPs, meals, allergies, gifts and thank-you notes are kept with each one.'), h('p', null, 'Already have a list in Notes, a message or a spreadsheet? Paste it in and every household is made at once.'), h('div', { class: 'actions' }, btn('Paste a whole list', pasteForm, 'primary', 'paste')))];
     }
     var results = h('div', { 'aria-live': 'off' });
     var search = h('input', { type: 'search', class: 'search', placeholder: 'Search names', 'aria-label': 'Search guests', value: App.ui.search, 'data-key': 'guest-search', autocomplete: 'off', oninput: function (e) { App.ui.search = e.target.value; draw(); } });
@@ -37,7 +37,7 @@
         var all = members(S, x.id), people = f === 'yes' || f === 'no' || f === 'awaiting' ? all.filter(function (g) { return g.rsvp === f; }) : all;
         var hit = !q || x.name.toLowerCase().indexOf(q) >= 0;
         if (!hit) people = people.filter(function (g) { return g.name.toLowerCase().indexOf(q) >= 0; });
-        var keep = (hit || people.length) && (f === 'all' ? true : f === 'noinvite' ? !x.inviteSent : f === 'thanks' ? x.gifts.some(function (g) { return !g.thanked; }) : people.length > 0);
+        var keep = (hit || people.length) && (f === 'all' ? true : f === 'noinvite' ? !x.inviteSent : f === 'noaddress' ? !x.address.trim() : f === 'thanks' ? x.gifts.some(function (g) { return !g.thanked; }) : people.length > 0);
         return keep ? { house: x, people: people } : null;
       }).filter(Boolean);
       results.replaceChildren();
@@ -46,12 +46,62 @@
     draw();
     return [
       h('section', { class: 'block' }, h('div', { class: 'stats' }, [[c.invited, 'invited'], [c.yes, 'attending'], [c.awaiting, 'awaiting'], [c.no, 'declined']].map(function (x) { return h('div', null, h('b', null, x[0]), h('span', null, x[1])); })),
-        h('p', { class: 'muted small' }, 'Invitations sent: ' + sent + ' of ' + S.households.length + ' households. ' + (gifts ? App.plural(gifts, 'gift') + ', ' + App.plural(due, 'thank-you note') + ' to send.' : 'No gifts recorded.'))),
+        h('p', { class: 'muted small' }, 'Invitations sent: ' + sent + ' of ' + S.households.length + ' households. ' + (gifts ? App.plural(gifts, 'gift') + ', ' + App.plural(due, 'thank-you note') + ' to send.' : 'No gifts recorded.')), replyLine(c)),
       search,
       h('div', { class: 'filters', role: 'group', 'aria-label': 'Show' }, FILTERS.map(function (f) { return h('button', { type: 'button', class: 'chip', 'aria-pressed': App.ui.filter === f[0] ? 'true' : 'false', 'data-key': 'gf-' + f[0], onclick: function () { App.ui.filter = f[0]; App.render(); } }, f[1]); })),
       results,
-      h('div', { class: 'actions' }, btn('Export guests to CSV', function () { App.exportCSV('guests'); }))
+      h('div', { class: 'actions' }, btn('Paste a whole list', pasteForm, '', 'paste'), btn('Export guests to CSV', function () { App.exportCSV('guests'); }), btn('Export addresses to CSV', function () { App.exportCSV('addresses'); })),
+      h('p', { class: 'muted small' }, 'The address file has one row for each household, ready for printing envelope labels.')
     ];
+  }
+
+  function replyLine(c) {
+    var by = App.S.settings.replyBy, days = by && Calc.daysBetween(App.today(), by), late = by && days < 0 && c.awaiting > 0;
+    return h('div', { class: 'block-head foot' }, h('span', { class: late ? 'over' : '' }, !by ? 'No reply-by date yet.' : 'Replies due ' + App.date(by) + (!c.awaiting ? '. Everyone has answered.' : days < 0 ? ', ' + App.plural(-days, 'day') + ' ago. ' + c.awaiting + ' still to chase.' : days === 0 ? ', today.' : ', in ' + App.plural(days, 'day') + '.')), btn(by ? 'Change' : 'Set date', replyForm, 'quiet', 'reply-by'));
+  }
+  function replyForm() {
+    UI.form({ title: 'Reply-by date', fields: [{ key: 'replyBy', label: 'Ask for replies by', type: 'date', value: App.S.settings.replyBy, help: 'Pick a day before your caterer needs the final headcount. It shows on Home and in the calendar until everyone has answered.' }],
+      onSubmit: function (v) { App.change(function (S) { S.settings.replyBy = v.replyBy; }, 'Saved'); } });
+  }
+
+  /* ---------- pasting a whole list ---------- */
+
+  // Leaves out names that are already on the list, so the same list can be pasted twice without doubling anyone.
+  function fresh(text, skip) {
+    var have = {};
+    App.S.guests.forEach(function (g) { if (g.name) have['_' + g.name.toLowerCase()] = true; });
+    var list = Calc.readHouseholds(text), known = 0;
+    if (skip) list = list.map(function (x) {
+      var people = x.people.filter(function (n) { var k = '_' + n.toLowerCase(), seen = have[k]; have[k] = true; if (seen) known++; return !seen; });
+      return { name: x.name, people: people, plus: x.people.length && !people.length ? 0 : x.plus, gone: x.people.length > 0 && !people.length };
+    }).filter(function (x) { return !x.gone; });
+    return { list: list, known: known, guests: Calc.sum(list, function (x) { return x.people.length + x.plus; }) };
+  }
+  function pasteForm() {
+    UI.form({
+      title: 'Paste a whole list', submit: 'Add them', focus: 'text', fields: [
+        { key: 'how', type: 'note', label: 'One household on each line, with commas between names. Add “+1” for a plus-one. To name the household, put it first with a colon, like “The Lees: Ana, Ben”.' },
+        { key: 'text', label: 'Your list', type: 'textarea', rows: 7, caps: 'words', required: 'Paste or type at least one name.' }, { type: 'live' }, { key: 'skip', label: 'Leave out names already on my list', type: 'check', value: true }],
+      live: function (v) {
+        if (!v.text) return [];
+        var r = fresh(v.text, v.skip), out = [App.plural(r.list.length, 'household') + ', ' + App.plural(r.guests, 'guest') + ' to add.' + (r.known ? ' ' + App.plural(r.known, 'name') + ' already on your list.' : '')];
+        r.list.slice(0, 4).forEach(function (x) { out.push(x.name + ': ' + (x.people.concat(x.plus ? App.plural(x.plus, 'plus-one') : []).join(', ') || 'no names yet')); });
+        if (r.list.length > 4) out.push('and ' + (r.list.length - 4) + ' more');
+        return out;
+      },
+      check: function (v) { return fresh(v.text, v.skip).list.length ? {} : { text: v.text ? 'Everyone here is already on your list.' : 'Paste or type at least one name.' }; },
+      onSubmit: function (v) {
+        var r = fresh(v.text, v.skip);
+        App.change(function (S) {
+          r.list.forEach(function (x) {
+            var id = Store.uid();
+            S.households.push({ id: id, name: x.name, address: '', inviteSent: false, notes: '', gifts: [] });
+            x.people.forEach(function (n) { S.guests.push(person(id, n)); });
+            for (var i = 0; i < x.plus; i++) S.guests.push(person(id, '', true));
+          });
+        }, App.plural(r.list.length, 'household') + ' added', true);
+      }
+    });
   }
 
   function rsvpSelect(g) {
@@ -88,6 +138,8 @@
         h('div', { class: 'actions' }, btn('Add gift', function () { giftForm(id, null); }, '', 'hh-gift'), btn('Edit household', function () { householdForm(x); }, 'primary', 'hh-edit')));
     });
   }
+
+  App.householdSheet = householdSheet;
 
   function person(householdId, name, plusOne) { return { id: Store.uid(), householdId: householdId, name: name, plusOne: !!plusOne, rsvp: 'awaiting', meal: '', allergies: '', tableId: null }; }
 
@@ -179,9 +231,31 @@
         mealList().length ? h('ul', { class: 'rows' }, mealList().map(function (m) { return h('li', null, h('button', { type: 'button', class: 'row', onclick: function () { mealForm(m); } }, h('span', { class: 'main' }, h('b', null, m)), h('span', { class: 'end muted' }, 'Edit'))); })) : h('p', { class: 'empty' }, 'Add the choices your caterer offers.')),
       h('section', { class: 'block' }, h('h2', null, 'Allergies and diet'), diet.length ? h('ul', { class: 'rows' }, diet.map(function (g) {
         return h('li', null, h('button', { type: 'button', class: 'row', onclick: function () { personForm(g); } }, h('span', { class: 'main' }, h('b', null, guestName(g)), h('span', null, g.allergies)), h('span', { class: 'end muted small' }, g.tableId ? Calc.nameOf(S.tables, g.tableId) : 'Not seated')));
-      })) : h('p', { class: 'empty' }, 'None recorded.'))
+      })) : h('p', { class: 'empty' }, 'None recorded.')),
+      S.guests.length ? h('section', { class: 'block' }, h('h2', null, 'For your caterer'), h('p', { class: 'muted small' }, 'The headcount, meal counts, allergies and meals at each table. It gives names only for allergies.'),
+        h('div', { class: 'actions' }, App.shareBtn('the summary', 'Meals and allergies', App.mealsText, 'meal-share'), btn('Print', function () { App.print('meals'); }, '', 'meal-print'), btn('Save as a page', function () { App.savePaper('meals'); }, '', 'meal-page'))) : null
     ];
   }
+
+  function mealFacts() {
+    var S = App.S, c = Calc.guestCounts(S), yes = S.guests.filter(function (g) { return g.rsvp === 'yes'; }), names = mealList();
+    function count(list) { return names.concat('').map(function (m) { return [m || 'Not chosen yet', list.filter(function (g) { return g.meal === m; }).length]; }).filter(function (x) { return x[1]; }); }
+    return { counts: c, meals: count(yes), sub: [S.settings.names, S.settings.weddingDate ? App.longDate(S.settings.weddingDate) : ''].filter(Boolean).join(' · '),
+      diet: S.guests.filter(function (g) { return g.allergies && g.rsvp !== 'no'; }).map(function (g) { return [guestName(g) + (g.rsvp === 'awaiting' ? ' (not confirmed)' : ''), g.allergies, Calc.nameOf(S.tables, g.tableId) || 'Not seated']; }),
+      tables: S.tables.map(function (t) { var l = yes.filter(function (g) { return g.tableId === t.id; }); return [t.name, l.length, count(l).map(function (x) { return x[1] + ' ' + x[0]; }).join(', ')]; }).filter(function (t) { return t[1]; }) };
+  }
+  App.mealsText = function () {
+    var f = mealFacts();
+    return ['Meals and allergies', f.sub].filter(Boolean).join('\n') + '\n\nConfirmed guests: ' + f.counts.yes + '\nStill waiting to hear from: ' + f.counts.awaiting + '\n' +
+      (f.meals.length ? '\nMEALS\n' + f.meals.map(function (x) { return x[0] + ': ' + x[1]; }).join('\n') + '\n' : '') + '\nALLERGIES AND DIET\n' + (f.diet.length ? f.diet.map(function (x) { return x[0] + ': ' + x[1] + ' [' + x[2] + ']'; }).join('\n') : 'None recorded.') + '\n' +
+      (f.tables.length ? '\nBY TABLE\n' + f.tables.map(function (x) { return x[0] + ': ' + App.plural(x[1], 'guest') + ' (' + x[2] + ')'; }).join('\n') + '\n' : '') + '\nAs of ' + App.date(App.today()) + '\n';
+  };
+  App.papers.meals = App.papers.guests = function () {
+    var f = mealFacts();
+    return { title: 'Meals and allergies', file: 'meals-and-allergies', nodes: [h('h1', null, 'Meals and allergies'), h('p', null, [f.sub, 'As of ' + App.date(App.today())].filter(Boolean).join(' · ')),
+      App.paperTable(['Meal', 'Confirmed guests'], f.meals.concat({ sum: ['Total confirmed', f.counts.yes] }), [1]), h('p', null, 'Still waiting to hear from ' + f.counts.awaiting + '.'),
+      h('h2', null, 'Allergies and diet'), f.diet.length ? App.paperTable(['Guest', 'Allergy or diet', 'Table'], f.diet) : h('p', null, 'None recorded.'), f.tables.length ? [h('h2', null, 'By table'), App.paperTable(['Table', 'Guests', 'Meals'], f.tables)] : null] };
+  };
   function mealForm(m) {
     UI.form({
       title: m ? 'Edit meal choice' : 'Add a meal choice', focus: 'name', fields: [{ key: 'name', label: 'Meal choice', value: m || '', required: true, caps: 'sentences', help: m ? 'Renaming updates every guest who chose it.' : null }],
@@ -277,9 +351,25 @@
             l.length ? h('div', { class: 'chips seats' }, l.map(chip)) : h('p', { class: 'empty' }, 'Empty.'));
         }),
         loose.length ? h('section', { class: 'block stack' }, h('h2', null, 'Not seated (' + loose.length + ')'), byHousehold(loose)) : null,
+        S.tables.length && coming.length > loose.length ? [h('div', { class: 'actions' }, App.shareBtn('the plan', 'Seating plan', App.seatingText, 'seat-share'), btn('Print', function () { App.print('seating'); }, '', 'seat-print'), btn('Save as a page', function () { App.savePaper('seating'); }, '', 'seat-page')), h('p', { class: 'muted small' }, 'Lists every table, then everyone from A to Z with their table, for place cards or the person at the door.')] : null,
         n ? h('div', { class: 'pickbar' }, h('span', null, n + ' selected'), h('span', { class: 'chips' }, btn('Clear', function () { App.ui.picked = {}; App.render(); }, 'quiet'), btn('Move to…', moveSheet, '', 'move'))) : null
       ]
     };
+  };
+
+  function seatFacts() {
+    var S = App.S, set = S.settings, coming = S.guests.filter(function (g) { return g.rsvp !== 'no'; });
+    var names = coming.filter(function (g) { return g.tableId; }).map(function (g) { return [guestName(g), Calc.nameOf(S.tables, g.tableId)]; }).sort(function (a, b) { return a[0].localeCompare(b[0]); });
+    return { sub: [set.names, set.weddingDate ? App.longDate(set.weddingDate) : ''].filter(Boolean).join(' · '), names: names, loose: coming.length - names.length,
+      tables: S.tables.map(function (t) { var l = coming.filter(function (g) { return g.tableId === t.id; }).map(guestName); return [t.name, l.length, l.join(', ')]; }).filter(function (t) { return t[1]; }) };
+  }
+  App.seatingText = function () {
+    var f = seatFacts();
+    return ['Seating plan', f.sub].filter(Boolean).join('\n') + '\n\n' + f.tables.map(function (t) { return t[0] + ' (' + t[1] + ')\n' + t[2] + '\n'; }).join('\n') + '\nA TO Z\n' + f.names.map(function (n) { return n[0] + ': ' + n[1]; }).join('\n') + '\n' + (f.loose ? '\nNot seated yet: ' + f.loose + '\n' : '');
+  };
+  App.papers.seating = function () {
+    var f = seatFacts();
+    return { title: 'Seating plan', file: 'seating-plan', nodes: [h('h1', null, 'Seating plan'), h('p', null, f.sub), App.paperTable(['Table', 'Guests', 'Who'], f.tables), h('h2', null, 'Everyone from A to Z'), App.paperTable(['Name', 'Table'], f.names), f.loose ? h('p', null, 'Not seated yet: ' + f.loose) : null] };
   };
 
   function moveSheet() {

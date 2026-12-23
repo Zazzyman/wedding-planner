@@ -239,7 +239,7 @@
   is('Handing over 100.00: paid = 5,177.53 + 100', m(C.budget(ts).total.paid), '$5,277.53');
   is('Owed = 17,632.58 − 5,277.53', m(C.budget(ts).total.owed), '$12,355.05');
   is('One payment only, credited to whoever pays for tips', ts.payments.filter(function (p) { return p.tipId; }).map(function (p) { return p.payerId; }).join(), 'A');
-  is('All seven cross-checks still agree', C.budget(ts).checks.every(function (c) { return c.ok; }), true);
+  is('All eight cross-checks still agree', C.budget(ts).checks.every(function (c) { return c.ok; }), true);
   C.find(ts.items, 'hall').quoted = 600000; crew.amount = 9900; C.syncTips(ts);
   is('Hall quote goes to 6,000.00: its tip follows, 18% of it', tipOf('hall'), '$1,080.00');
   is('A tip already handed over does not move', tipOf('crew'), '$100.00');
@@ -295,26 +295,116 @@
   is('An August sunset sent on winter time: 7:19 PM at UTC−5 is 8:19 PM in New York', sun[0].sunset, '20:19');
   is('A December sunset is already right', sun[1].sunset, '16:45');
 
+  group('Spending limit');
+  var ls = example(); ls.settings.limit = 2000000;
+  is('20,000.00 limit − 17,160.00 total budget', m(C.budget(ls).limit.left), '$2,840.00');
+  ls.settings.limit = 1500000;
+  is('15,000.00 limit is passed by 2,160.00', m(C.budget(ls).limit.left), '($2,160.00)');
+  is('With no limit there is nothing to compare', C.budget(example()).limit.left, null);
+
+  group('Money by month');
+  var ms = example(); ms.payments.push({ id: 'p7', itemId: 'dinner', kind: 'installment', amount: 100000, due: null, paidOn: null, payerId: null, method: '', notes: '' });
+  var mc = C.cashByMonth(ms), mb = C.budget(ms);
+  is('Months in order', mc.rows.map(function (r) { return r.month; }).join(), '2027-01,2027-02,2027-03,2027-07');
+  is('March paid = 1,187.43 + 700.00 − 59.90', m(mc.rows[2].paid), '$1,827.53');
+  is('Running total by March = 1,350.00 + 2,000.00 + 1,827.53', m(mc.rows[2].running), '$5,177.53');
+  is('July due = the hall balance', m(mc.rows[3].due), '$4,050.00');
+  is('July split 60/40: A 2,430.00 and B 1,620.00', mc.rows[3].who.map(function (w) { return w.name + ' ' + m(w.amount); }).join(', '), 'Payer A $2,430.00, Payer B $1,620.00');
+  is('No due date = 1,000.00', m(mc.undated), '$1,000.00');
+  is('Not scheduled = 5,142.00 of dinner + 900.00 of music', m(mb.items.unscheduled), '$6,042.00');
+  is('9,227.53 + 1,000.00 + 6,042.00 = expected', m(mc.dated + mc.undated + mb.items.unscheduled), '$16,269.53');
+  is('All eight cross-checks agree', mb.checks.length + ' ' + mb.checks.every(function (c) { return c.ok; }), '8 true');
+
+  group('Money history');
+  function edit(fn) { var a = example(), z = example(); fn(z); return C.moneyLog(a, z).map(function (l) { function v(x) { return x === null ? '-' : l.unit === 'money' ? m(x) : x; } return l.name + ' | ' + l.what + ' | ' + v(l.from) + ' > ' + v(l.to) + ' | ' + m(l.total); }).join(' ; '); }
+  is('Hall quote up by 200.00', edit(function (s) { C.find(s.items, 'hall').quoted = 560000; }), 'Hall | Quoted | $5,400.00 > $5,600.00 | $16,469.53');
+  is('One awaited guest declines: 91 × 88.50, which is 88.50 less', edit(function (s) { C.find(s.guests, 'awaiting0').rsvp = 'no'; }), 'Guests | Headcount | 92 > 91 | $16,181.03');
+  is('Hall balance paid: the expected cost stays the same', edit(function (s) { C.find(s.payments, 'p2').paidOn = '2027-07-14'; }), 'Hall, balance | Marked paid | - > $4,050.00 | $16,269.53');
+  is('Music deleted: 16,269.53 − 900.00', edit(function (s) { s.items = s.items.filter(function (i) { return i.id !== 'music'; }); }), 'Music | Item deleted | $900.00 > - | $15,369.53');
+  is('Renaming or a note is not a money change', edit(function (s) { C.find(s.items, 'hall').notes = 'Ask about parking'; s.settings.names = 'X'; }), '');
+
+  group('Comparing quotes');
+  var qs = example();
+  function vend(id, job, q, basis) { qs.vendors.push({ id: id, name: id, service: job, status: 'considering', quote: q, quoteBasis: basis || 'fixed', photos: [] }); }
+  vend('Q1', 'Photography', 320000); vend('Q2', 'photography ', null); vend('Q3', ' PHOTOGRAPHY', 295000); vend('Q4', 'Catering', 600000); vend('Q5', 'catering', 6250, 'guest'); vend('Q6', 'Cake', 40000);
+  var qg = C.compareVendors(qs);
+  is('Only jobs with two or more vendors, however they were typed', qg.map(function (g) { return g.service + ' ' + g.list.length; }).join(), 'Photography 3,Catering 2');
+  is('Lowest first, no quote last', qg[0].list.map(function (x) { return x.vendor.id; }).join(), 'Q3,Q1,Q2');
+  is('3,200.00 − 2,950.00', m(qg[0].list[1].above), '$250.00');
+  is('62.50 × 92 guests = 5,750.00, which beats 6,000.00', qg[1].list[0].vendor.id + ' ' + m(qg[1].list[0].total) + ', then ' + m(qg[1].list[1].above) + ' more', 'Q5 $5,750.00, then $250.00 more');
+
+  var zero = example(); zero.settings.headcountMode = 'planned'; zero.settings.plannedGuests = null; zero.guests = [];
+  is('With no guest count, a per-guest quote has no total and is never the “lowest”', C.quoteTotal({ quote: 6250, quoteBasis: 'guest' }, zero), null);
+
+  group('Calendar and the day itself');
+  var cs = example(); cs.settings.weddingDate = '2027-08-14'; cs.settings.replyBy = '2027-07-10'; cs.tasks = [];
+  cs.appointments = [{ id: 'a1', title: 'Tasting', date: '2027-07-15', time: '15:00', where: 'Kitchen', vendorId: null, notes: '' }, { id: 'a2', title: 'Fitting', date: '2027-07-15', time: '09:30', where: '', vendorId: null, notes: '' }];
+  is('By date, then time, and paid payments are left out', C.calendar(cs).map(function (x) { return x.date.slice(5) + ' ' + x.type + (x.time ? ' ' + x.time : ''); }).join(', '), '07-10 reply, 07-15 payment, 07-15 appointment 09:30, 07-15 appointment 15:00, 08-14 wedding');
+  is('Next due on 7/12: the late replies first, then appointments', C.nextDue(cs, '2027-07-12', 3).map(function (x) { return x.type + ' ' + x.days; }).join(), 'reply -2,appointment 3,appointment 3');
+  is('After the wedding nobody is chased for a reply', C.nextDue(cs, '2027-08-20', 3).map(function (x) { return x.type; }).join(), 'payment');
+  is('2:30 PM on the day is 870 minutes in', C.dayClock('2027-08-14', '2027-08-14', '14:30'), 870);
+  is('1:15 AM the next morning still counts as the day', C.dayClock('2027-08-14', '2027-08-15', '01:15'), 1515);
+  is('4 AM the next morning does not', C.dayClock('2027-08-14', '2027-08-15', '04:00'), null);
+  var ev = [{ id: 'e1', title: 'Send-off', time: '00:30' }, { id: 'e2', title: 'Ceremony', time: '14:00' }, { id: 'e3', title: 'Dinner', time: '16:30' }, { id: 'e4', title: 'No time', time: '' }];
+  function moment(c) { var x = C.nowNext(ev, c); return (x.now ? x.now.title : '-') + ' > ' + (x.next ? x.next.title + ' in ' + x.wait : '-'); }
+  is('At 3 PM', moment(900), 'Ceremony > Dinner in 90');
+  is('At 12:15 AM', moment(1455), 'Dinner > Send-off in 15');
+  is('Before anything starts', moment(800), '- > Ceremony in 40');
+
+  group('Calendar file');
+  var file = C.ics([{ type: 'payment', id: 'p2', date: '2027-07-31', time: '', title: 'Pay Hall, $4,050.00', note: 'Balance; final\nBring a check', alarm: true }, { type: 'appointment', id: 'a1', date: '2027-07-15', time: '15:00', title: 'Tasting with a very long name that has to run on past the end of one line é é é é é é', where: 'Kitchen', note: '', alarm: true }], new Date('2027-01-01T12:00:00.000Z'));
+  var flat = file.replace(/\r\n /g, '');
+  is('A whole-day date ends the next day, also at the end of a month', /DTSTART;VALUE=DATE:20270731\r\nDTEND;VALUE=DATE:20270801\r\n/.test(flat), true);
+  is('Commas, semicolons and new lines are protected', flat.indexOf('SUMMARY:Pay Hall\\, $4\\,050.00\r\n') > 0 && flat.indexOf('DESCRIPTION:Balance\\; final\\nBring a check\r\n') > 0, true);
+  is('3 PM stays 3 PM', /DTSTART:20270715T150000\r\n/.test(flat), true);
+  is('No line is over 75 bytes', Math.max.apply(null, file.split('\r\n').map(function (l) { return new TextEncoder().encode(l).length; })) <= 75, true);
+  is('Every part that opens also closes', (file.match(/BEGIN:/g).length === file.match(/END:/g).length) + ' ' + file.match(/BEGIN:VEVENT/g).length, 'true 2');
+
+  group('Pasting a guest list');
+  function rh(t) { return C.readHouseholds(t).map(function (x) { return x.name + ' = ' + x.people.join(' / ') + (x.plus ? ' +' + x.plus : ''); }).join(' ; '); }
+  is('Named household with a plus-one', rh('The Lees: Ana Lee, Ben Lee, +1'), 'The Lees = Ana Lee / Ben Lee +1');
+  is('A shared last name is filled in', rh('Ana and Ben Lee'), 'Ana Lee and Ben Lee = Ana Lee / Ben Lee');
+  is('Plus-one written after a name', rh('Cy Park +1\nDee Park and guest'), 'Cy Park = Cy Park +1 ; Dee Park = Dee Park +1');
+  is('Names that contain “and” letters are left alone', rh('Andy Sanders, Brandy Guestman'), 'Andy Sanders and Brandy Guestman = Andy Sanders / Brandy Guestman');
+  is('Blank lines and spreadsheet columns', rh('\n\nEm Fox\tGil Fox\tHal Fox\r\n  \n'), 'Em Fox and 2 others = Em Fox / Gil Fox / Hal Fox');
+
   group('New CSV files and backups');
   function adds(csv, cols) { var x = parse(csv), T = x[x.length - 1]; return cols.every(function (c) { return x.slice(1, -1).reduce(function (t, w) { return t + Math.round(Number(w[c] || 0) * 100); }, 0) === Math.round(Number(T[c]) * 100); }); }
   is('Honeymoon CSV columns add up to its total row', adds(C.honeymoonCSV(hs), [3, 4, 5, 6, 7, 8]), true);
   is('Tips CSV adds up', adds(C.tipsCSV(ts), [3]), true);
   is('Paying-me-back CSV adds up', adds(C.sharedCSV(fs), [3, 4, 5]), true);
+  is('Months CSV adds up', adds(C.monthsCSV(ms), [1, 2, 3]), true);
+  var as = example(); as.households[0].address = '1 First St\nApt 2\n\nTown, ST 00000'; as.guests = as.guests.slice(0, 1);
+  is('Addresses are split into columns for labels', parse(C.addressesCSV(as))[1].join('|'), 'Household|Guest|1 First St|Apt 2|Town, ST 00000||Yes');
   var full = St.normalize(Object.assign({}, fs, { honeymoon: hs.honeymoon, registry: gs.registry, households: gs.households, tips: ts.tips.map(function (t) { return Object.assign({}, t, { vendorId: null, baseMode: 'custom' }); }) }));
   full.colors.push({ id: 'c1', name: 'Sage', hex: '#b7c9bd' }); full.songs.push({ id: 's1', title: 'Song', artist: 'Artist', list: 'never', moment: 'Dinner', link: '', notes: '' });
   full.party.push({ id: 'w1', name: 'Person', role: 'Usher', outfit: 'Suit', fit: 'ordered', sizes: '', phone: '', notes: '', jobs: [{ id: 'j1', title: 'Rings', done: true }] });
   full.vows = { text: 'Two words', ideas: 'Scraps' }; full.ideas.push({ id: 'i1', group: 'dress', title: 'Lace', note: '', link: '', photoId: 'p1', top: true }, { id: 'i2', group: 'flowers', title: 'Bad', note: '', link: '', photoId: 'p2', top: false });
   full.weather = { place: { name: 'Town', region: 'State', lat: 43.1, lon: -79.07 }, unit: 'F', forecast: { at: '2027-08-01T10:00:00.000Z', days: [{ date: '2027-08-14', code: 1, high: 25.5, low: 15, rain: 0, chance: 10, sunset: '20:20' }] }, past: null };
-  var pic = 'data:image/jpeg;base64,' + new Array(40).join('QUJD'), back = St.readBackup(St.backupText(full, new Date(), { p1: pic, p2: 'data:text/html;base64,PHNjcmlwdD4=', stray: pic }));
+  // Everything version 3 added.
+  Object.assign(full.settings, { limit: 2000000, replyBy: '2027-07-10', guideDone: true, hideDone: true, sheetPhones: true });
+  full.vendors.push({ id: 'vq', name: 'V', service: 'Video', status: 'considering', contact: '', phone: '', email: '', website: '', included: '', contract: '', signed: false, quote: 6250, quoteBasis: 'guest', photos: ['p3'] });
+  full.categories = full.categories.length ? full.categories : St.blank().categories;
+  full.items.push({ id: 'ix', name: 'Item', categoryId: full.categories[0].id, vendorId: 'vq', basis: 'fixed', planned: 100, quoted: null, actual: null, split: [], notes: '' });
+  full.payments.push({ id: 'px', itemId: 'ix', kind: 'deposit', amount: 100, due: null, paidOn: null, payerId: null, method: '', notes: '', tipId: null, photos: ['p4'] });
+  full.appointments.push({ id: 'a1', title: 'Tasting', date: '2027-07-15', time: '15:00', where: 'Kitchen', vendorId: 'vq', notes: '' });
+  full.lists.push({ id: 'l1', name: 'Kit', items: [{ id: 'k1', title: 'Pins', done: true }] });
+  full.log.push({ at: '2027-01-01T12:00:00.000Z', name: 'Item', what: 'Planned', unit: 'money', from: null, to: 100, total: 100 });
+  var pic = 'data:image/jpeg;base64,' + new Array(40).join('QUJD'), back = St.readBackup(St.backupText(full, new Date(), { p1: pic, p2: 'data:text/html;base64,PHNjcmlwdD4=', p3: pic, p4: pic, stray: pic }));
   // Compares values only: field order may differ, and gifts are given new ids when read back.
   function plain(x) {
     x = JSON.parse(JSON.stringify(x)); x.households.forEach(function (h) { h.gifts.forEach(function (g) { delete g.id; }); });
     return JSON.stringify(x, function (k, v) { if (!v || typeof v !== 'object' || Array.isArray(v)) return v; var o = {}; Object.keys(v).sort().forEach(function (q) { o[q] = v[q]; }); return o; });
   }
   is('Everything new comes back from a backup unchanged', back.ok && plain(back.state) === plain(full), true);
-  is('Its photo comes back, and a file that is not a picture is refused', Object.keys(back.photos).join() + (back.photos.p1 === pic ? ' intact' : ''), 'p1 intact');
+  is('Mood board, vendor and receipt photos come back, and a file that is not a picture is refused', Object.keys(back.photos).sort().join() + (back.photos.p1 === pic && back.photos.p4 === pic ? ' intact' : ''), 'p1,p3,p4 intact');
   var v1 = JSON.parse(JSON.stringify(example())); v1.version = 1; ['honeymoon', 'stores', 'registry', 'tips', 'colors', 'ideas', 'songs', 'party', 'vows', 'weather', 'friends', 'shared', 'repayments'].forEach(function (k) { delete v1[k]; });
   is('A backup from the first version still opens with the same totals', m(C.budget(St.readBackup(JSON.stringify(v1)).state).total.expected), '$16,269.53');
+  var v2 = JSON.parse(JSON.stringify(example())); v2.version = 2; ['appointments', 'lists', 'log'].forEach(function (k) { delete v2[k]; }); ['limit', 'replyBy', 'guideDone', 'hideDone', 'sheetPhones'].forEach(function (k) { delete v2.settings[k]; });
+  var o2 = St.readBackup(JSON.stringify(v2)).state;
+  is('So does one from the second version, with the new parts empty', m(C.budget(o2).total.expected) + ' ' + o2.appointments.length + o2.lists.length + o2.log.length + ' ' + o2.settings.limit, '$16,269.53 000 null');
+  is('A backup from a newer version is refused, not half read', St.readBackup(JSON.stringify(Object.assign({}, v2, { version: 99 }))).ok, false);
+  is('Damaged history lines and dates are dropped', (function (x) { return x.log.length + ' ' + x.appointments.length + ' ' + x.payments.length; })(St.normalize({ log: [{ at: 'x', total: 5 }, { at: '2027-01-01T12:00:00.000Z', total: 1.5 }, 7], appointments: [{ title: 'No date' }, { title: 'Bad', date: '2027-02-31' }] })), '0 0 0');
   var odd = St.normalize({ tips: 'x', honeymoon: 7, shared: [{ total: 1000, shares: [{ friendId: 'q', amount: 5 }] }], friends: [{ id: 'q' }], repayments: [{ friendId: 'gone', amount: 700 }], weather: { place: { lat: 'a' } }, colors: [{ hex: 'red;}' }] });
   is('Damaged data is cleaned, and a repayment with no name is kept', m(C.sharedTotals(odd).repaid) + ' ' + odd.colors[0].hex + ' ' + odd.weather.place, '$7.00 #888888 null');
 

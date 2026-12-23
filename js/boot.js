@@ -7,8 +7,13 @@
   root.addEventListener('hashchange', App.render);
   // A plan left open overnight should count down and mark overdue items for the new day.
   doc.addEventListener('visibilitychange', function () {
-    if (!doc.hidden && App.today() !== day) { day = App.today(); App.render(); }
+    if (!doc.hidden && (App.today() !== day || App.isTheDay())) { day = App.today(); App.render(); }
   });
+  // On the wedding day itself, Home and the timeline follow the clock.
+  setInterval(function () {
+    var page = App.route().page;
+    if (!doc.hidden && App.isTheDay() && (page === 'home' || page === 'timeline') && !doc.querySelector('dialog[open]')) App.render();
+  }, 60000);
   // Two tabs on one device share one plan, so follow changes made in the other tab.
   root.addEventListener('storage', function (e) {
     if (e.key === Store.KEY) { App.S = Store.load().state; App.render(); root.Photos.load().then(App.render, function () { /* no photos here */ }); }
@@ -17,7 +22,9 @@
   root.Photos.load().then(function () {
     var old = Store.beforeRestore();
     App.render();
-    return root.Photos.tidy(App.S.ideas.concat(old ? old.ideas : []).map(function (i) { return i.photoId; }).filter(Boolean));
+    // If the plan itself could not be read, nothing here can tell which photos are still wanted. Keep them all.
+    if (App.problem) return null;
+    return root.Photos.tidy(Store.photoIds(App.S).concat(old ? Store.photoIds(old) : []));
   }).catch(function () { App.noPhotos = true; if (App.route().page === 'mood') App.render(); });
 
   if (!('serviceWorker' in root.navigator) || !/^https?:$/.test(root.location.protocol)) return;

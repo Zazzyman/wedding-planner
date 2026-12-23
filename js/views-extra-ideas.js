@@ -142,17 +142,12 @@
       check: function (v) { return !i && !v.files.length && !v.title && !v.note && !v.link ? { title: 'Add a photo, a title, a note or a link.' } : {}; },
       onSubmit: function (v) {
         var files = v.files; delete v.files;
-        if (!files.length) return save([null], 0);
-        UI.toast(files.length > 1 ? 'Preparing ' + files.length + ' photos' : 'Preparing the photo');
-        var made = {}, ids = [], bad = 0;
-        // One at a time, so a large batch does not run a phone out of memory.
-        files.reduce(function (p, f) { return p.then(function () { return Photos.shrink(f); }).then(function (data) { var id = Store.uid(); made[id] = data; ids.push(id); }, function () { bad++; }); }, Promise.resolve())
-          .then(function () { return ids.length ? Photos.putAll(made) : null; })
-          .then(function () { save(ids, bad); }, function () { save([], files.length, true); });
+        if (!files.length) return save([null]);
+        App.keepPhotos(files).then(function (r) { save(r.ids, r); });
 
-        function save(photoIds, failed, full) {
+        function save(photoIds, r) {
           var keep = v.title || v.note || v.link || i, list = photoIds.length ? photoIds : keep ? [null] : [];
-          var message = !failed ? 'Saved' : full ? 'This device could not keep the photo. It may be out of space.' : App.plural(failed, 'photo') + ' could not be opened.' + (list.length ? ' The rest was saved.' : '');
+          var message = r && App.photoTrouble(r, list.length) || 'Saved';
           if (!list.length) return UI.toast(message);
           App.change(function (S) {
             list.forEach(function (p) {
