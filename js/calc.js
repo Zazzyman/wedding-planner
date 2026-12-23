@@ -338,13 +338,137 @@
       var due = t.done ? null : taskDue(t, state.settings.weddingDate);
       if (due) all.push({ type: 'task', id: t.id, due: due, ref: t });
     });
+    state.honeymoon.items.forEach(function (i) {
+      if (i.due && tripFigures(i).owed > 0) all.push({ type: 'trip', id: i.id, due: i.due, ref: i });
+    });
+    var rank = { payment: 0, trip: 1, task: 2 };
     all.sort(function (a, b) {
       if (a.due !== b.due) return a.due < b.due ? -1 : 1;
-      return a.type === b.type ? 0 : a.type === 'payment' ? -1 : 1;
+      return rank[a.type] - rank[b.type];
     });
     all.forEach(function (x) { x.days = daysBetween(today, x.due); });
     return limit ? all.slice(0, limit) : all;
   }
+
+  /* ---------- honeymoon: its own budget, never mixed into the wedding's ---------- */
+
+  function tripFigures(i) {
+    var expected = i.actual !== null ? i.actual : i.planned !== null ? i.planned : 0, paid = i.paid || 0;
+    return { planned: i.planned || 0, expected: expected, paid: paid, owed: expected - paid, difference: (i.planned || 0) - expected };
+  }
+  function tripTotals(state) {
+    var h = state.honeymoon, t = { planned: 0, expected: 0, paid: 0, owed: 0, difference: 0 };
+    h.items.forEach(function (i) { var f = tripFigures(i); Object.keys(t).forEach(function (k) { t[k] += f[k]; }); });
+    t.limit = h.limit; t.left = h.limit === null ? null : h.limit - t.expected;
+    return t;
+  }
+
+  /* ---------- tips ---------- */
+
+  // What a percentage tip is worked out on: this vendor's expected cost in the budget, or an amount typed in.
+  function tipBase(t, state) {
+    if (t.baseMode !== 'vendor') return t.base || 0;
+    return sum(state.items.filter(function (i) { return i.vendorId && i.vendorId === t.vendorId && i.id !== state.settings.tipItemId; }), function (i) { return itemFigures(i, state).expected; });
+  }
+  // Once a tip has been handed over, its amount is fixed and no longer follows the vendor's cost.
+  function tipAmount(t, state) {
+    if (t.givenOn) return t.given || 0;
+    if (t.included) return 0;
+    var raw = t.method === 'percent' ? percentOf(tipBase(t, state), t.bps || 0) : t.method === 'each' ? (t.amount || 0) * (t.people || 0) : t.amount || 0;
+    var step = state.settings.tipRound;
+    return step ? Math.ceil(raw / step) * step : raw;
+  }
+  function tipTotals(state) {
+    var t = { total: 0, given: 0, left: 0, ready: 0, count: 0 };
+    state.tips.forEach(function (x) {
+      var a = tipAmount(x, state);
+      t.total += a; if (x.givenOn) t.given += a; else t.left += a;
+      if (!x.included) { t.count++; if (x.ready || x.givenOn) t.ready++; }
+    });
+    return t;
+  }
+  /* When tips are counted in the budget they live in one ordinary budget item. This keeps that item and its
+     payments in step with the calculator. It runs after every change, so the two can never drift apart. */
+  function syncTips(state) {
+    var id = state.settings.tipItemId, item = id && find(state.items, id);
+    if (!item) { state.settings.tipItemId = null; state.payments = state.payments.filter(function (p) { return !p.tipId; }); return; }
+    item.basis = 'fixed'; item.actual = null; item.quoted = tipTotals(state).total;
+    var given = state.tips.filter(function (t) { return t.givenOn && t.given > 0; });
+    state.payments = state.payments.filter(function (p) { return !p.tipId || given.some(function (t) { return t.id === p.tipId; }); });
+    given.forEach(function (t) {
+      var p = state.payments.filter(function (x) { return x.tipId === t.id; })[0];
+      if (!p) { p = { id: 'tp-' + t.id, tipId: t.id, kind: 'full', due: null, payerId: null, method: '' }; state.payments.push(p); }
+      if (item.split.length === 1) p.payerId = item.split[0].payerId;
+      p.itemId = item.id; p.amount = t.given; p.paidOn = t.givenOn; p.notes = 'Tip: ' + t.name;
+    });
+  }
+
+  /* ---------- costs split with friends ---------- */
+
+  // Everyone gets the same whole cents. Odd cents fall to you if you are sharing, or else to the first names.
+  function splitEvenly(total, others, withMe) {
+    var n = others + (withMe ? 1 : 0), each = n ? Math.floor(total / n) : 0, left = total - each * n, parts = [];
+    for (var i = 0; i < others; i++) parts.push(each + (!withMe && i < left ? 1 : 0));
+    return { parts: parts, mine: total - sum(parts) };
+  }
+  function sharedTotals(state) {
+    var by = {}, t = { total: 0, mine: 0, shared: 0, repaid: 0, outstanding: 0 };
+    state.friends.forEach(function (f) { by[f.id] = { friend: f, shares: 0, repaid: 0, owes: 0 }; });
+    state.shared.forEach(function (c) {
+      var others = sum(c.shares, function (s) { return s.amount; });
+      t.total += c.total; t.shared += others; t.mine += c.total - others;
+      c.shares.forEach(function (s) { by[s.friendId].shares += s.amount; });
+    });
+    state.repayments.forEach(function (r) { t.repaid += r.amount; by[r.friendId].repaid += r.amount; });
+    var list = state.friends.map(function (f) { var x = by[f.id]; x.owes = x.shares - x.repaid; return x; });
+    t.outstanding = sum(list, function (x) { return x.owes; });
+    t.list = list;
+    return t;
+  }
+
+  /* ---------- registry ---------- */
+
+  function registryFigures(r, state) {
+    var got = 0;
+    state.households.forEach(function (h) { h.gifts.forEach(function (g) { if (g.registryId === r.id) got += g.qty; }); });
+    return { wanted: r.wanted, got: got, left: Math.max(0, r.wanted - got), extra: Math.max(0, got - r.wanted) };
+  }
+  function registryTotals(state) {
+    var t = { wanted: 0, got: 0, left: 0, extra: 0, value: 0, unpriced: 0 };
+    state.registry.forEach(function (r) {
+      var f = registryFigures(r, state);
+      t.wanted += f.wanted; t.got += f.got; t.left += f.left; t.extra += f.extra;
+      if (r.price === null) t.unpriced += f.left; else t.value += r.price * f.left;
+    });
+    return t;
+  }
+
+  /* ---------- weather (stored in metric, shown either way) ---------- */
+
+  function addDays(iso, n) { var d = new Date((dayNumber(iso) + n) * 86400000); return isoFromParts(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()); }
+  // The wedding day with three days either side.
+  function weddingWeek(wd) { return [-3, -2, -1, 0, 1, 2, 3].map(function (n) { return addDays(wd, n); }); }
+  function forecastOpens(wd) { return addDays(wd, -15); }
+  function inYear(iso, y) { var out = y + iso.slice(4); return isDate(out) ? out : y + '-02-28'; }
+  // The same date in earlier years, newest first, once the records for that whole week have been published.
+  function pastDates(wd, today, n) {
+    var out = [], y = +wd.slice(0, 4) - 1;
+    while (out.length < n) { var d = inYear(wd, y); if (daysBetween(addDays(d, 3), today) >= 7) out.push(d); y--; }
+    return out;
+  }
+  function average(list) { return list.length ? sum(list) / list.length : null; }
+  function pastSummary(years) {
+    var days = [], onDate = [];
+    years.forEach(function (y) { y.days.forEach(function (d) { if (d.high === null || d.low === null) return; days.push(d); if (d.date === y.date) onDate.push(d); }); });
+    return {
+      years: onDate.length, high: average(days.map(function (d) { return d.high; })), low: average(days.map(function (d) { return d.low; })),
+      wet: onDate.filter(function (d) { return d.rain >= 1; }).length
+    };
+  }
+  function temperature(c, unit) { return c === null || c === undefined ? '–' : Math.round(unit === 'F' ? c * 9 / 5 + 32 : c) + '°'; }
+  function rainfall(mm, unit) { return mm === null || mm === undefined ? '–' : unit === 'F' ? (mm / 25.4).toFixed(2) + ' in' : mm.toFixed(1) + ' mm'; }
+
+  function wordCount(text) { var m = String(text || '').trim().match(/\S+/g); return m ? m.length : 0; }
 
   /* ---------- CSV ---------- */
 
@@ -413,6 +537,34 @@
     return toCSV(rows);
   }
 
+  function honeymoonCSV(state) {
+    var rows = [['Type', 'Item', 'Date', 'Planned', 'Booked price', 'Expected cost', 'Paid', 'Still owed', 'Difference (planned minus expected)', 'Balance due', 'Confirmation', 'Notes']], t = tripTotals(state);
+    state.honeymoon.items.forEach(function (i) {
+      var f = tripFigures(i);
+      rows.push([i.kind, i.name, i.date || '', num(i.planned), num(i.actual), num(f.expected), num(f.paid), num(f.owed), num(f.difference), i.due || '', i.confirmation, i.notes]);
+    });
+    rows.push(['TOTAL', '', '', num(t.planned), num(sum(state.honeymoon.items, function (i) { return i.actual || 0; })), num(t.expected), num(t.paid), num(t.owed), num(t.difference), '', '', '']);
+    return toCSV(rows);
+  }
+  function tipsCSV(state) {
+    var rows = [['Who', 'Vendor', 'Worked out as', 'Tip', 'Handed over by', 'Envelope ready', 'Given on', 'Notes']];
+    state.tips.forEach(function (t) {
+      var how = t.included ? 'Already included' : t.method === 'percent' ? formatPercent(t.bps || 0) + ' of ' + decimal(tipBase(t, state)) : t.method === 'each' ? (t.people || 0) + ' people at ' + decimal(t.amount || 0) : 'Set amount';
+      rows.push([t.name, nameOf(state.vendors, t.vendorId), how, num(tipAmount(t, state)), t.handler, t.ready || t.givenOn ? 'Yes' : 'No', t.givenOn || '', t.notes]);
+    });
+    rows.push(['TOTAL', '', '', num(tipTotals(state).total), '', '', '', '']);
+    return toCSV(rows);
+  }
+  function sharedCSV(state) {
+    var rows = [['Person', 'Date', 'What', 'Their share', 'Paid back', 'Balance', 'Notes']], t = sharedTotals(state);
+    state.friends.forEach(function (f) {
+      state.shared.forEach(function (c) { c.shares.forEach(function (s) { if (s.friendId === f.id) rows.push([f.name, c.date || '', c.what, num(s.amount), num(0), num(s.amount), c.notes]); }); });
+      state.repayments.forEach(function (r) { if (r.friendId === f.id) rows.push([f.name, r.date || '', 'Repayment' + (r.method ? ' (' + r.method + ')' : ''), num(0), num(r.amount), num(-r.amount), '']); });
+    });
+    rows.push(['TOTAL', '', '', num(t.shared), num(t.repaid), num(t.outstanding), '']);
+    return toCSV(rows);
+  }
+
   /* ---------- day-of timeline ---------- */
 
   // Times before 4 AM belong to the end of the night, not the start of the day.
@@ -434,6 +586,10 @@
     guestCounts: guestCounts, headcount: headcount, signed: signed, paymentStatus: paymentStatus, sortPayments: sortPayments, paymentTotals: paymentTotals,
     itemFigures: itemFigures, budget: budget, guestCost: guestCost, costAt: costAt, averagePerGuest: averagePerGuest,
     taskDue: taskDue, nextDue: nextDue, budgetCSV: budgetCSV, paymentsCSV: paymentsCSV, guestsCSV: guestsCSV, csvText: csvText, toCSV: toCSV,
+    tripFigures: tripFigures, tripTotals: tripTotals, tipBase: tipBase, tipAmount: tipAmount, tipTotals: tipTotals, syncTips: syncTips,
+    splitEvenly: splitEvenly, sharedTotals: sharedTotals, registryFigures: registryFigures, registryTotals: registryTotals,
+    addDays: addDays, weddingWeek: weddingWeek, forecastOpens: forecastOpens, pastDates: pastDates, pastSummary: pastSummary, temperature: temperature, rainfall: rainfall, wordCount: wordCount,
+    honeymoonCSV: honeymoonCSV, tipsCSV: tipsCSV, sharedCSV: sharedCSV,
     sortEvents: sortEvents, KIND_LABEL: KIND_LABEL, BASIS_LABEL: BASIS_LABEL
   };
 })(typeof window !== 'undefined' ? window : globalThis);

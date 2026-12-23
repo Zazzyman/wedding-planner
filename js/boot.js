@@ -11,9 +11,14 @@
   });
   // Two tabs on one device share one plan, so follow changes made in the other tab.
   root.addEventListener('storage', function (e) {
-    if (e.key === Store.KEY) { App.S = Store.load().state; App.render(); }
+    if (e.key === Store.KEY) { App.S = Store.load().state; App.render(); root.Photos.load().then(App.render, function () { /* no photos here */ }); }
   });
   App.render();
+  root.Photos.load().then(function () {
+    var old = Store.beforeRestore();
+    App.render();
+    return root.Photos.tidy(App.S.ideas.concat(old ? old.ideas : []).map(function (i) { return i.photoId; }).filter(Boolean));
+  }).catch(function () { App.noPhotos = true; if (App.route().page === 'mood') App.render(); });
 
   if (!('serviceWorker' in root.navigator) || !/^https?:$/.test(root.location.protocol)) return;
   var sw = root.navigator.serviceWorker, updating = false, waiting = null;

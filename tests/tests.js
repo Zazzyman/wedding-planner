@@ -202,6 +202,122 @@
     return out;
   }
 
+  /* ---------- honeymoon ---------- */
+  group('Honeymoon budget');
+  var hs = example(), before = JSON.stringify(C.budget(hs).total);
+  function trip(id, kind, p, a, paid, due) { hs.honeymoon.items.push({ id: id, name: id, kind: kind, planned: p, actual: a, paid: paid, due: due, date: null, confirmation: '', notes: '' }); }
+  hs.honeymoon.limit = 600000;
+  trip('Flights', 'Flights', 140000, 138640, 138640, '2027-02-01'); trip('Hotel', 'Lodging', 200000, null, 50000, '2027-01-20'); trip('Car', 'Getting around', null, 31025, 40000, '2027-01-05');
+  var ht = C.tripTotals(hs);
+  is('Planned = 1,400 + 2,000 + 0', m(ht.planned), '$3,400.00');
+  is('Expected = 1,386.40 + 2,000 + 310.25', m(ht.expected), '$3,696.65');
+  is('Paid = 1,386.40 + 500 + 400', m(ht.paid), '$2,286.40');
+  is('Owed = 0 + 1,500 − 89.75 overpaid', m(ht.owed), '$1,410.25');
+  is('Left of 6,000.00 = 6,000 − 3,696.65', m(ht.left), '$2,303.35');
+  is('The wedding budget does not change', JSON.stringify(C.budget(hs).total) === before, true);
+  is('Next due lists the hotel, not the paid flights or overpaid car', C.nextDue(hs, '2026-12-23').filter(function (x) { return x.type === 'trip'; }).map(function (x) { return x.id; }).join(), 'Hotel');
+
+  /* ---------- tips ---------- */
+  group('Vendor tips');
+  var ts = example();
+  function tip(id, o) { ts.tips.push(Object.assign({ id: id, name: id, vendorId: null, guide: '', method: 'flat', bps: null, amount: null, people: null, baseMode: 'custom', base: null, included: false, handler: '', ready: false, givenOn: null, given: null, notes: '' }, o)); }
+  tip('hall', { method: 'percent', bps: 1800, vendorId: 'v1', baseMode: 'vendor' }); tip('hair', { method: 'percent', bps: 1750, base: 123456 }); tip('crew', { method: 'each', amount: 2500, people: 4 }); tip('officiant', { amount: 7500 }); tip('caterer', { method: 'percent', bps: 2000, base: 800000, included: true });
+  function tipOf(id) { return m(C.tipAmount(C.find(ts.tips, id), ts)); }
+  is('18% of the hall’s 5,400.00 quote', tipOf('hall'), '$972.00');
+  is('17.5% of 1,234.56 = 216.048', tipOf('hair'), '$216.05');
+  is('4 people at 25.00', tipOf('crew'), '$100.00');
+  is('Already in the bill, so nothing extra', tipOf('caterer'), '$0.00');
+  is('Total = 972 + 216.05 + 100 + 75', m(C.tipTotals(ts).total), '$1,363.05');
+  ts.settings.tipRound = 500;
+  is('Rounded up to the next 5.00: 975 + 220 + 100 + 75', m(C.tipTotals(ts).total), '$1,370.00');
+  ts.settings.tipRound = 0;
+  C.syncTips(ts);
+  is('Not in the budget unless asked', m(C.budget(ts).total.expected), '$16,269.53');
+  ts.items.push({ id: 'tips', name: 'Vendor tips', categoryId: ts.categories[14].id, vendorId: null, basis: 'fixed', planned: null, quoted: 0, actual: null, split: [{ payerId: 'A', bps: 10000 }], notes: '' }); ts.settings.tipItemId = 'tips'; C.syncTips(ts);
+  is('Counted: expected = 16,269.53 + 1,363.05', m(C.budget(ts).total.expected), '$17,632.58');
+  var crew = C.find(ts.tips, 'crew'); crew.givenOn = '2027-08-14'; crew.given = 10000; C.syncTips(ts); C.syncTips(ts);
+  is('Handing over 100.00: paid = 5,177.53 + 100', m(C.budget(ts).total.paid), '$5,277.53');
+  is('Owed = 17,632.58 − 5,277.53', m(C.budget(ts).total.owed), '$12,355.05');
+  is('One payment only, credited to whoever pays for tips', ts.payments.filter(function (p) { return p.tipId; }).map(function (p) { return p.payerId; }).join(), 'A');
+  is('All seven cross-checks still agree', C.budget(ts).checks.every(function (c) { return c.ok; }), true);
+  C.find(ts.items, 'hall').quoted = 600000; crew.amount = 9900; C.syncTips(ts);
+  is('Hall quote goes to 6,000.00: its tip follows, 18% of it', tipOf('hall'), '$1,080.00');
+  is('A tip already handed over does not move', tipOf('crew'), '$100.00');
+  crew.givenOn = null; crew.given = null; C.syncTips(ts);
+  is('Undoing it removes its payment', ts.payments.filter(function (p) { return p.tipId; }).length, 0);
+  crew.givenOn = '2027-08-14'; crew.given = 10000; C.syncTips(ts);
+  ts.items = ts.items.filter(function (i) { return i.id !== 'tips'; }); C.syncTips(ts);
+  is('Deleting the budget item takes its payments too, and keeps the tips', ts.payments.filter(function (p) { return p.tipId; }).length + ' payments, ' + ts.tips.length + ' tips', '0 payments, 5 tips');
+
+  /* ---------- shared costs ---------- */
+  group('Paying me back');
+  function even(t, n, me) { var r = C.splitEvenly(t, n, me); return r.parts.map(C.decimal).join(' ') + ' | ' + C.decimal(r.mine); }
+  is('100.00 with 2 others and me: the odd cent is mine', even(10000, 2, true), '33.33 33.33 | 33.34');
+  is('100.00 with 3 others, not me: the odd cent goes to the first', even(10000, 3, false), '33.34 33.33 33.33 | 0.00');
+  var fs = St.blank();
+  ['A', 'B', 'C'].forEach(function (n) { fs.friends.push({ id: n, name: n }); });
+  function cost(id, total, shares) { fs.shared.push({ id: id, what: id, date: '2027-05-01', total: total, notes: '', shares: Object.keys(shares).map(function (k) { return { friendId: k, amount: shares[k] }; }) }); }
+  cost('House', 100000, { A: 25000, B: 25000, C: 25000 }); cost('Robes', 10000, { A: 5000, B: 5000 }); cost('Lunch', 9000, { A: 6000 });
+  [['A', 20000], ['B', 30000], ['C', 26000]].forEach(function (r, i) { fs.repayments.push({ id: 'r' + i, friendId: r[0], amount: r[1], date: '2027-06-01', method: '' }); });
+  var ft = C.sharedTotals(fs), fo = {}; ft.list.forEach(function (x) { fo[x.friend.id] = m(x.owes); });
+  is('Paid up front = 1,000 + 100 + 90', m(ft.total), '$1,190.00');
+  is('My share = 250 + 0 + 30', m(ft.mine), '$280.00');
+  is('Others’ shares = 360 + 300 + 250', m(ft.shared), '$910.00');
+  is('Paid back = 200 + 300 + 260', m(ft.repaid), '$760.00');
+  is('Still to come back = 910 − 760', m(ft.outstanding), '$150.00');
+  is('A owes 360 − 200', fo.A, '$160.00'); is('B is settled', fo.B, '$0.00'); is('C paid 10.00 too much', fo.C, '($10.00)');
+  var splitBad = 0;
+  for (var z = 0; z < 5000; z++) { var tt = rnd(5000000), nn = 1 + rnd(12), mm = rnd(2) === 1, sr = C.splitEvenly(tt, nn, mm), lo = Math.min.apply(0, sr.parts), hi = Math.max.apply(0, sr.parts); if (C.sum(sr.parts) + sr.mine !== tt || hi - lo > 1 || lo < 0 || (!mm && sr.mine !== 0) || (mm && (sr.mine < hi || sr.mine - hi > nn))) splitBad++; }
+  is('5,000 random splits that did not add back to the total', splitBad, 0);
+
+  group('Registry');
+  var gs = St.blank();
+  gs.registry = [{ id: 'plate', name: 'Plate', storeId: null, link: '', price: 2450, wanted: 8, notes: '' }, { id: 'towel', name: 'Towel', storeId: null, link: '', price: 1800, wanted: 2, notes: '' }, { id: 'lamp', name: 'Lamp', storeId: null, link: '', price: null, wanted: 1, notes: '' }];
+  gs.households = [{ id: 'h1', name: 'H1', address: '', inviteSent: true, notes: '', gifts: [{ id: 'g1', what: 'Plate', thanked: false, registryId: 'plate', qty: 3 }, { id: 'g2', what: 'Card', thanked: true, registryId: null, qty: 1 }] }, { id: 'h2', name: 'H2', address: '', inviteSent: true, notes: '', gifts: [{ id: 'g3', what: 'Plate', thanked: false, registryId: 'plate', qty: 2 }, { id: 'g4', what: 'Towel', thanked: false, registryId: 'towel', qty: 3 }] }];
+  var rt = C.registryTotals(gs);
+  is('Asked for 8 + 2 + 1, received 5 + 3', rt.wanted + ' / ' + rt.got, '11 / 8');
+  is('Still open = 3 plates and 1 lamp, never below zero for towels', rt.left, 4);
+  is('Asked for − received + extras = still open', rt.wanted - rt.got + rt.extra, rt.left);
+  is('Price still open = 3 × 24.50, with the lamp left out', m(rt.value) + ', ' + rt.unpriced + ' unpriced', '$73.50, 1 unpriced');
+
+  group('Weather dates and averages');
+  is('Week around 8/14/2027', [C.weddingWeek('2027-08-14')[0], C.weddingWeek('2027-08-14')[6]].join(' to '), '2027-08-11 to 2027-08-17');
+  is('A 16-day forecast first includes 8/14 on 7/30', C.forecastOpens('2027-08-14'), '2027-07-30');
+  is('Past years from today', C.pastDates('2027-08-14', '2026-12-23', 3).join(), '2026-08-14,2025-08-14,2024-08-14');
+  is('This year’s week is skipped until its records are in', C.pastDates('2027-08-14', '2026-08-20', 1)[0], '2025-08-14');
+  is('February 29 falls back to the 28th', C.pastDates('2028-02-29', '2027-12-01', 1)[0], '2027-02-28');
+  var ps = C.pastSummary([{ date: '2025-08-14', days: [{ date: '2025-08-13', high: 24, low: 14, rain: 9 }, { date: '2025-08-14', high: 26, low: 16, rain: 0.4 }] }, { date: '2024-08-14', days: [{ date: '2024-08-14', high: 28, low: 18, rain: 5 }] }]);
+  is('Average high (24 + 26 + 28) ÷ 3 and low (14 + 16 + 18) ÷ 3', ps.high + ' / ' + ps.low, '26 / 16');
+  is('Rain on the date itself, 1 mm or more', ps.wet + ' of ' + ps.years, '1 of 2');
+  is('25 °C is 77 °F, and 25.4 mm is 1 inch', C.temperature(25, 'F') + ' ' + C.rainfall(25.4, 'F'), '77° 1.00 in');
+
+  var sun = window.Weather.toDays({ utc_offset_seconds: -18000, timezone: 'America/New_York', daily: { time: ['2026-08-14', '2026-12-23'], sunset: ['2026-08-14T19:19', '2026-12-23T16:45'] } });
+  is('An August sunset sent on winter time: 7:19 PM at UTC−5 is 8:19 PM in New York', sun[0].sunset, '20:19');
+  is('A December sunset is already right', sun[1].sunset, '16:45');
+
+  group('New CSV files and backups');
+  function adds(csv, cols) { var x = parse(csv), T = x[x.length - 1]; return cols.every(function (c) { return x.slice(1, -1).reduce(function (t, w) { return t + Math.round(Number(w[c] || 0) * 100); }, 0) === Math.round(Number(T[c]) * 100); }); }
+  is('Honeymoon CSV columns add up to its total row', adds(C.honeymoonCSV(hs), [3, 4, 5, 6, 7, 8]), true);
+  is('Tips CSV adds up', adds(C.tipsCSV(ts), [3]), true);
+  is('Paying-me-back CSV adds up', adds(C.sharedCSV(fs), [3, 4, 5]), true);
+  var full = St.normalize(Object.assign({}, fs, { honeymoon: hs.honeymoon, registry: gs.registry, households: gs.households, tips: ts.tips.map(function (t) { return Object.assign({}, t, { vendorId: null, baseMode: 'custom' }); }) }));
+  full.colors.push({ id: 'c1', name: 'Sage', hex: '#b7c9bd' }); full.songs.push({ id: 's1', title: 'Song', artist: 'Artist', list: 'never', moment: 'Dinner', link: '', notes: '' });
+  full.party.push({ id: 'w1', name: 'Person', role: 'Usher', outfit: 'Suit', fit: 'ordered', sizes: '', phone: '', notes: '', jobs: [{ id: 'j1', title: 'Rings', done: true }] });
+  full.vows = { text: 'Two words', ideas: 'Scraps' }; full.ideas.push({ id: 'i1', group: 'dress', title: 'Lace', note: '', link: '', photoId: 'p1', top: true }, { id: 'i2', group: 'flowers', title: 'Bad', note: '', link: '', photoId: 'p2', top: false });
+  full.weather = { place: { name: 'Town', region: 'State', lat: 43.1, lon: -79.07 }, unit: 'F', forecast: { at: '2027-08-01T10:00:00.000Z', days: [{ date: '2027-08-14', code: 1, high: 25.5, low: 15, rain: 0, chance: 10, sunset: '20:20' }] }, past: null };
+  var pic = 'data:image/jpeg;base64,' + new Array(40).join('QUJD'), back = St.readBackup(St.backupText(full, new Date(), { p1: pic, p2: 'data:text/html;base64,PHNjcmlwdD4=', stray: pic }));
+  // Compares values only: field order may differ, and gifts are given new ids when read back.
+  function plain(x) {
+    x = JSON.parse(JSON.stringify(x)); x.households.forEach(function (h) { h.gifts.forEach(function (g) { delete g.id; }); });
+    return JSON.stringify(x, function (k, v) { if (!v || typeof v !== 'object' || Array.isArray(v)) return v; var o = {}; Object.keys(v).sort().forEach(function (q) { o[q] = v[q]; }); return o; });
+  }
+  is('Everything new comes back from a backup unchanged', back.ok && plain(back.state) === plain(full), true);
+  is('Its photo comes back, and a file that is not a picture is refused', Object.keys(back.photos).join() + (back.photos.p1 === pic ? ' intact' : ''), 'p1 intact');
+  var v1 = JSON.parse(JSON.stringify(example())); v1.version = 1; ['honeymoon', 'stores', 'registry', 'tips', 'colors', 'ideas', 'songs', 'party', 'vows', 'weather', 'friends', 'shared', 'repayments'].forEach(function (k) { delete v1[k]; });
+  is('A backup from the first version still opens with the same totals', m(C.budget(St.readBackup(JSON.stringify(v1)).state).total.expected), '$16,269.53');
+  var odd = St.normalize({ tips: 'x', honeymoon: 7, shared: [{ total: 1000, shares: [{ friendId: 'q', amount: 5 }] }], friends: [{ id: 'q' }], repayments: [{ friendId: 'gone', amount: 700 }], weather: { place: { lat: 'a' } }, colors: [{ hex: 'red;}' }] });
+  is('Damaged data is cleaned, and a repayment with no name is kept', m(C.sharedTotals(odd).repaid) + ' ' + odd.colors[0].hex + ' ' + odd.weather.place, '$7.00 #888888 null');
+
   /* ---------- report ---------- */
   var bad2 = results.filter(function (r) { return !r.ok; }).length, out = document.getElementById('out'), now = '', table;
   document.getElementById('sum').textContent = bad2 ? bad2 + ' of ' + results.length + ' tests failed.' : 'All ' + results.length + ' tests passed.';

@@ -38,6 +38,15 @@
     seating: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 3v1.500M12 19.500V21M3 12h1.500M19.5 12H21',
     timeline: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
     settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM9 19.500a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+    honeymoon: 'M4 8h16v12H4zM9 8V5h6v3M4 13h16M12 12v2',
+    registry: 'M4 9h16v4H4zM6 13v7h12v-7M12 9v11M12 9c-1-3-3-4.500-4.500-4.500a2 2 0 0 0-2 2C5.500 8 7 9 12 9zM12 9c1-3 3-4.500 4.500-4.500a2 2 0 0 1 2 2C18.500 8 17 9 12 9z',
+    tips: 'M4 6h16v12H4zM4 7l8 6 8-6',
+    mood: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M9 9.500a1 1 0 1 0 0-2 1 1 0 0 0 0 2z',
+    music: 'M9 18V6l10-2v12M9 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM19 16a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z',
+    party: 'M12 9.500V8a2 2 0 1 0-2-2M12 9.500L3 17h18z',
+    vows: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3M13 20h7',
+    weather: 'M8 18h9a3.500 3.500 0 0 0 .500-6.960A5.500 5.500 0 0 0 7 10.500 3.800 3.800 0 0 0 8 18z',
+    owed: 'M4 8h14M15 5l3 3-3 3M20 16H6M9 13l-3 3 3 3',
     chevron: 'M9 5l7 7-7 7'
   };
   function icon(name, cls) {
@@ -132,7 +141,7 @@
           });
         } else {
           var t = { money: 'text', percent: 'text', count: 'text' }[f.type] || f.type || 'text';
-          input = h('input', Object.assign(common, { type: t, inputmode: { money: 'decimal', percent: 'decimal', count: 'numeric' }[f.type],
+          input = h('input', Object.assign(common, { type: t, accept: f.accept, multiple: f.multiple, inputmode: { money: 'decimal', percent: 'decimal', count: 'numeric' }[f.type],
             autocapitalize: f.type === 'email' || f.type === 'url' ? 'none' : f.caps || null, maxlength: f.type === 'money' ? 18 : null }));
         }
         input.value = shown(f, f.value);
@@ -150,6 +159,7 @@
     }
     function parse(f, input) {
       if (f.type === 'check') return { value: input.checked };
+      if (f.type === 'file') return { value: Array.prototype.slice.call(input.files) };
       var v = input.value;
       if (f.type === 'money' || f.type === 'percent') {
         var r = f.type === 'money' ? Calc.parseMoney(v) : Calc.parsePercent(v);

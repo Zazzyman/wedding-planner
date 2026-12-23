@@ -149,13 +149,20 @@
   }
 
   function giftForm(householdId, g) {
+    var listed = App.S.registry, picked = function (v) { return listed.length > 0 && !!v.registryId; };
     UI.form({
       title: g ? 'Edit gift' : 'Add a gift', focus: g ? null : 'what',
-      fields: [{ key: 'what', label: 'Gift', value: g ? g.what : '', required: true, caps: 'sentences' }, { key: 'thanked', label: 'Thank-you note sent', type: 'check', value: g && g.thanked }],
-      onSubmit: function (v) { App.change(function (S) { var l = Calc.find(S.households, householdId).gifts; if (g) Object.assign(Calc.find(l, g.id), v); else l.push(Object.assign({ id: Store.uid() }, v)); }); },
+      fields: [
+        { key: 'registryId', label: 'From the registry', type: 'select', value: g && g.registryId || '', options: [{ value: '', label: 'Not a registry gift' }].concat(listed.map(function (r) { return { value: r.id, label: r.name }; })), show: function () { return listed.length > 0; } },
+        { key: 'what', label: 'Gift', value: g ? g.what : '', required: true, caps: 'sentences' }, { key: 'qty', label: 'How many', type: 'count', value: g ? g.qty : 1, show: picked }, { key: 'thanked', label: 'Thank-you note sent', type: 'check', value: g && g.thanked }],
+      onChange: function (key, v, set) { if (key === 'registryId' && v.registryId && !v.what) set('what', Calc.nameOf(listed, v.registryId)); },
+      check: function (v) { return picked(v) && !v.qty ? { qty: 'Enter 1 or more.' } : {}; },
+      onSubmit: function (v) { v.registryId = v.registryId || null; v.qty = v.registryId ? v.qty : 1; App.change(function (S) { var l = Calc.find(S.households, householdId).gifts; if (g) Object.assign(Calc.find(l, g.id), v); else l.push(Object.assign({ id: Store.uid() }, v)); }); },
       remove: g ? { run: function (close) { close(); App.change(function (S) { App.remove(Calc.find(S.households, householdId).gifts, g.id); }, 'Gift deleted', true); } } : null
     });
   }
+
+  App.giftForm = giftForm;
 
   function mealList() {
     var out = App.S.settings.meals.slice();

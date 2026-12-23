@@ -4,6 +4,10 @@ wedding-budget-*
 wedding-payments-*
 wedding-guests-*
 day-of-timeline*.html
+wedding-honeymoon-*
+wedding-tips-*
+wedding-paid-back-*
+my-vows*
 *.csv
 .claude/
 .DS_Store

@@ -2,7 +2,7 @@
 <html lang="en" data-theme="eucalyptus">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.open-meteo.com https://archive-api.open-meteo.com https://geocoding-api.open-meteo.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Wedding planner</title>
 <meta name="description" content="A private wedding planner that works offline and keeps everything on your device.">
@@ -26,11 +26,15 @@
 <div id="print"></div>
 <script src="js/calc.js"></script>
 <script src="js/store.js"></script>
+<script src="js/photos.js"></script>
+<script src="js/weather.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/core.js"></script>
 <script src="js/views-money.js"></script>
 <script src="js/views-people.js"></script>
 <script src="js/views-plan.js"></script>
+<script src="js/views-extra-money.js"></script>
+<script src="js/views-extra-ideas.js"></script>
 <script src="js/boot.js"></script>
 </body>
 </html>

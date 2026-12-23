@@ -64,7 +64,8 @@
 
   function exportBtn() { return btn('Export budget to CSV', function () { App.exportCSV('budget'); }, '', 'csv-budget'); }
   App.exportCSV = function (kind) {
-    var text = kind === 'budget' ? Calc.budgetCSV(App.S) : kind === 'payments' ? Calc.paymentsCSV(App.S, App.today()) : Calc.guestsCSV(App.S);
+    var make = { budget: Calc.budgetCSV, payments: Calc.paymentsCSV, guests: Calc.guestsCSV, honeymoon: Calc.honeymoonCSV, tips: Calc.tipsCSV, 'paid-back': Calc.sharedCSV };
+    var text = make[kind](App.S, App.today());
     UI.saveFile('wedding-' + kind + '-' + App.today() + '.csv', 'text/csv', text).then(function (r) { if (r === 'downloaded') UI.toast('CSV file created. It opens in Excel.'); });
   };
 
@@ -228,12 +229,14 @@
         h('p', { class: 'muted' }, [Calc.nameOf(S.categories, it.categoryId), vendor ? vendor.name : 'no vendor yet', who ? 'paid by ' + who : 'no payer yet'].join(' · ')),
         figures(f), perGuestLine(it, f) ? h('p', { class: 'small muted' }, perGuestLine(it, f)) : null,
         it.notes ? h('p', { class: 'small pre' }, it.notes) : null,
-        h('div', { class: 'actions' }, btn('Edit item', function () { App.itemForm(it); }, 'primary', 'edit-item'), btn('Add payment', function () { App.paymentForm(null, { itemId: id }); }, '', 'item-pay'), vendor ? btn('Open vendor', function () { App.vendorSheet(vendor.id); }) : null),
+        h('div', { class: 'actions' }, btn('Edit item', function () { App.itemForm(it); }, 'primary', 'edit-item'), isTips(it) ? h('a', { class: 'btn', href: '#/tips', onclick: function () { api.close(); } }, 'Open vendor tips') : btn('Add payment', function () { App.paymentForm(null, { itemId: id }); }, '', 'item-pay'), vendor ? btn('Open vendor', function () { App.vendorSheet(vendor.id); }) : null),
         h('h3', { class: 'section-title' }, 'Payments'),
         pays.length ? h('ul', { class: 'rows' }, pays.map(function (p) { return h('li', null, paymentRow(p, true)); })) : h('p', { class: 'empty' }, 'None yet.'),
         f.unscheduled !== 0 && (pays.length || f.basis === 'quoted' || f.basis === 'actual') ? h('p', { class: 'small ' + (f.unscheduled < 0 ? 'over' : 'muted') }, f.unscheduled > 0 ? money(f.unscheduled) + ' has no payment scheduled yet.' : 'Payments are ' + money(-f.unscheduled) + ' more than the expected cost.') : null);
     });
   };
+  // The one budget item that the tip calculator keeps up to date.
+  function isTips(it) { return !!it && it.id === App.S.settings.tipItemId; }
   function perGuestLine(it, f) {
     if (it.basis !== 'guest') return '';
     var S = App.S, n = Calc.headcount(S).count, out = [];
@@ -245,19 +248,21 @@
 
   App.itemForm = function (item, categoryId) {
     var S = App.S, it = item || { name: '', categoryId: categoryId || S.categories[0].id, vendorId: null, basis: 'fixed', planned: null, quoted: null, actual: null, split: [], notes: '' };
+    var tips = isTips(item), own = function () { return !tips; };
     var guest = function (v) { return v.basis === 'guest'; }, split = function (v) { return v.who === 'split'; };
     var who = !it.split.length ? '' : it.split.length === 1 && it.split[0].bps === 10000 ? it.split[0].payerId : 'split';
     var whoOptions = [{ value: '', label: 'Not decided' }].concat(S.payers.map(function (p) { return { value: p.id, label: p.name }; }), S.payers.length ? [{ value: 'split', label: 'Split by percentage' }] : [], [{ value: '+new', label: 'Add a new person' }]);
     var fields = [
+      { key: 'tipnote', type: 'note', label: 'The cost and payments here come from Vendor tips. Change them there. You can still set a plan and who pays.', show: function () { return tips; } },
       { key: 'name', label: 'Item', value: it.name || (categoryId ? Calc.nameOf(S.categories, categoryId) : ''), required: true, caps: 'sentences' },
       { key: 'categoryId', label: 'Category', type: 'select', value: it.categoryId, options: S.categories.map(function (c) { return { value: c.id, label: c.name }; }) },
-      { key: 'basis', label: 'Priced', type: 'select', value: it.basis, options: [{ value: 'fixed', label: 'Fixed price' }, { value: 'guest', label: 'Per guest' }] },
+      { key: 'basis', label: 'Priced', type: 'select', show: own, value: it.basis, options: [{ value: 'fixed', label: 'Fixed price' }, { value: 'guest', label: 'Per guest' }] },
       { key: 'plannedGuests', label: 'Planned guest count', type: 'count', value: S.settings.plannedGuests, show: guest, help: 'Used for every per-guest plan in the budget.' },
       { key: 'planned', label: 'Planned', type: 'money', value: it.planned, help: 'For per-guest items, enter the price for one guest.' },
-      { key: 'quoted', label: 'Quoted', type: 'money', value: it.quoted, help: 'Include tax, service and tips if the vendor charges them.' },
-      { key: 'actual', label: 'Actual (final bill)', type: 'money', value: it.actual, help: 'Always the full total. Leave blank until the final bill arrives.' },
+      { key: 'quoted', label: 'Quoted', type: 'money', show: own, value: it.quoted, help: 'Include tax, service and tips if the vendor charges them.' },
+      { key: 'actual', label: 'Actual (final bill)', type: 'money', show: own, value: it.actual, help: 'Always the full total. Leave blank until the final bill arrives.' },
       { type: 'live' },
-      { key: 'vendorId', label: 'Vendor', type: 'select', value: it.vendorId || '', options: App.vendorOptions() },
+      { key: 'vendorId', label: 'Vendor', type: 'select', show: own, value: it.vendorId || '', options: App.vendorOptions() },
       { key: 'newVendor', label: 'New vendor name', caps: 'words', show: function (v) { return v.vendorId === '+new'; } },
       { key: 'who', label: 'Who is paying', type: 'select', value: who, options: whoOptions },
       { key: 'newPayer', label: 'New person’s name', caps: 'words', show: function (v) { return v.who === '+new'; } }
@@ -363,15 +368,24 @@
     }, 'Marked paid today', true);
   };
 
+  // A tip's payment belongs to the tip calculator, so it is opened and undone there.
+  function notPaid(p) {
+    App.change(function (S) {
+      var t = p.tipId && Calc.find(S.tips, p.tipId);
+      if (t) { t.givenOn = null; t.given = null; } else Calc.find(S.payments, p.id).paidOn = null;
+    }, 'Marked not paid', true);
+  }
+  function openPayment(p) { var t = p.tipId && Calc.find(App.S.tips, p.tipId); if (t) App.tipForm(t); else App.paymentForm(p); }
+
   function paymentRow(p, inSheet) {
     var S = App.S, it = Calc.find(S.items, p.itemId), st = Calc.paymentStatus(p, App.today()), title = App.paymentTitle(p), kind = Calc.KIND_LABEL[p.kind];
     var sub = [kind, !inSheet && it && it.name !== title ? it.name : ''].filter(Boolean).join(' · ');
     var when = st === 'paid' ? 'Paid ' + App.date(p.paidOn) + (p.payerId ? ' by ' + Calc.nameOf(S.payers, p.payerId) : '') : p.due ? 'Due ' + App.date(p.due) : 'No due date';
     return h('div', { class: 'row' },
       h('button', { type: 'button', class: 'tick', role: 'checkbox', 'aria-checked': st === 'paid' ? 'true' : 'false', 'aria-label': 'Paid: ' + title + ', ' + kind, 'data-key': 'pt-' + p.id,
-        onclick: function () { if (st === 'paid') App.change(function (S) { Calc.find(S.payments, p.id).paidOn = null; }, 'Marked not paid', true); else App.markPaid(p.id); } }),
-      h('button', { type: 'button', class: 'row', 'data-key': 'p-' + p.id, onclick: function () { App.paymentForm(p); } },
-        h('span', { class: 'main' }, h('b', null, inSheet ? kind : title), inSheet ? null : h('span', null, sub), h('span', { class: st === 'overdue' ? 'over' : '' }, when),
+        onclick: function () { if (st === 'paid') notPaid(p); else App.markPaid(p.id); } }),
+      h('button', { type: 'button', class: 'row', 'data-key': 'p-' + p.id, onclick: function () { openPayment(p); } },
+        h('span', { class: 'main' }, h('b', null, p.tipId ? p.notes : inSheet ? kind : title), inSheet ? null : h('span', null, sub), h('span', { class: st === 'overdue' ? 'over' : '' }, when),
           st === 'overdue' || st === 'today' || st === 'soon' ? h('span', null, h('span', { class: 'tag' + (st === 'overdue' ? ' late' : '') }, App.when(Calc.daysBetween(App.today(), p.due)))) : null),
         h('span', { class: 'end num' }, money(Calc.signed(p)), p.kind === 'refund' ? h('span', null, 'back to you') : null)));
   }
@@ -381,7 +395,7 @@
     var S = App.S, p = pay || Object.assign({ itemId: '', kind: 'deposit', amount: null, due: null, paidOn: null, payerId: null, method: '', notes: '' }, preset || {});
     var options = [{ value: '', label: 'Choose a budget item' }];
     S.categories.forEach(function (c) {
-      options.push({ group: c.name, options: S.items.filter(function (i) { return i.categoryId === c.id; }).map(function (i) { return { value: i.id, label: i.name }; }).concat([{ value: '+new:' + c.id, label: 'New item in ' + c.name }]) });
+      options.push({ group: c.name, options: S.items.filter(function (i) { return i.categoryId === c.id && (!isTips(i) || i.id === p.itemId); }).map(function (i) { return { value: i.id, label: i.name }; }).concat([{ value: '+new:' + c.id, label: 'New item in ' + c.name }]) });
     });
     var first = Calc.find(S.items, p.itemId);
     UI.form({
@@ -459,14 +473,12 @@
     };
   };
 
-  function webLink(u) { return /^https?:\/\//i.test(u) ? u : /^[\w-]+(\.[\w-]+)+([/?#].*)?$/.test(u) ? 'https://' + u : null; }
-
   App.vendorSheet = function (id) {
     UI.sheet(function () { var v = Calc.find(App.S.vendors, id); return v ? v.name : ''; }, function () {
       var S = App.S, v = Calc.find(S.vendors, id);
       if (!v) return null;
       var items = S.items.filter(function (i) { return i.vendorId === id; }), pays = Calc.sortPayments(S.payments.filter(function (p) { return items.some(function (i) { return i.id === p.itemId; }); }));
-      var web = v.website && webLink(v.website);
+      var web = v.website && App.webLink(v.website);
       function text(label, t) { return t ? [h('h3', { class: 'section-title' }, label), h('p', { class: 'pre' }, t)] : null; }
       return h('div', null,
         h('p', null, h('span', { class: 'tag' }, STATUS[v.status]), ' ', v.signed ? h('span', { class: 'tag' }, 'Contract signed') : null),
@@ -491,7 +503,7 @@
         { key: 'signed', label: 'Contract signed', type: 'check', value: x.signed }
       ],
       onSubmit: function (n) { App.change(function (S) { if (v) Object.assign(Calc.find(S.vendors, v.id), n); else S.vendors.push(Object.assign({ id: Store.uid() }, n)); }, 'Vendor saved'); },
-      remove: v ? { run: function (close) { close(); App.change(function (S) { App.remove(S.vendors, v.id); S.items.forEach(function (i) { if (i.vendorId === v.id) i.vendorId = null; }); }, v.name + ' deleted. Its costs and payments stay in the budget.', true); } } : null
+      remove: v ? { run: function (close) { close(); App.change(function (S) { S.tips.forEach(function (t) { if (t.vendorId === v.id) { if (t.baseMode === 'vendor') t.base = Calc.tipBase(t, S); t.baseMode = 'custom'; t.vendorId = null; } }); App.remove(S.vendors, v.id); S.items.forEach(function (i) { if (i.vendorId === v.id) i.vendorId = null; }); }, v.name + ' deleted. Its costs and payments stay in the budget.', true); } } : null
     });
   }
   App.vendorForm = vendorForm;

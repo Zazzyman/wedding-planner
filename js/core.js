@@ -1,12 +1,13 @@
 /* core.js — holds the current data, saves every change, and draws the current page. */
 (function (root) {
   'use strict';
-  var Calc = root.Calc, Store = root.Store, UI = root.UI, h = UI.h, doc = root.document;
+  var Calc = root.Calc, Store = root.Store, UI = root.UI, h = UI.h, btn = UI.btn, doc = root.document;
 
   var loaded = Store.load();
+  Calc.syncTips(loaded.state);
   var App = root.App = {
     S: loaded.state, problem: loaded.problem, views: {}, updateReady: false,
-    ui: { open: {}, picked: {}, filter: 'all', search: '', months: {}, whatIf: null }
+    ui: { open: {}, picked: {}, filter: 'all', search: '', months: {}, whatIf: null, shown: {} }
   };
 
   /* ---------- formats ---------- */
@@ -48,6 +49,7 @@
     var before = JSON.stringify(App.S);
     UI.hideToast();
     fn(App.S);
+    Calc.syncTips(App.S);
     App.S.updatedAt = new Date().toISOString();
     App.S.changesSinceBackup++;
     var ok = store();
@@ -55,16 +57,20 @@
     if (!ok) return UI.toast('This change could not be saved on this device. Make a backup now, in Settings.');
     if (message) UI.toast(message, undo ? { label: 'Undo', run: function () { App.S = JSON.parse(before); store(); App.render(); } } : null);
   };
-  App.replace = function (state) { App.S = state; var ok = store(); App.ui.picked = {}; App.render(); return ok; };
+  App.replace = function (state) { Calc.syncTips(state); App.S = state; var ok = store(); App.ui.picked = {}; App.render(); return ok; };
   App.remove = function (list, id) { var i = list.findIndex(function (x) { return x.id === id; }); if (i >= 0) list.splice(i, 1); };
 
   /* ---------- pages ---------- */
   var NAV = [
     ['home', 'Home', 'home'], ['budget', 'Budget', 'budget'], ['payments', 'Payments', 'payments'],
-    ['vendors', 'Vendors', 'vendors', 'wide'], ['guests', 'Guests', 'guests'], ['checklist', 'Checklist', 'checklist', 'wide'],
-    ['seating', 'Seating', 'seating', 'wide'], ['timeline', 'Day-of timeline', 'timeline', 'wide'], ['settings', 'Settings', 'settings', 'wide'], ['more', 'More', 'more', 'narrow']
+    ['guests', 'Guests', 'guests'],
+    ['vendors', 'Vendors', 'vendors', 'wide', 'Planning'], ['checklist', 'Checklist', 'checklist', 'wide', 'Planning'], ['party', 'Bridal party', 'party', 'wide', 'Planning'], ['seating', 'Seating', 'seating', 'wide', 'Planning'],
+    ['timeline', 'Day-of timeline', 'timeline', 'wide', 'Planning'], ['weather', 'Weather', 'weather', 'wide', 'Planning'],
+    ['tips', 'Vendor tips', 'tips', 'wide', 'Money and gifts'], ['owed', 'Paying me back', 'owed', 'wide', 'Money and gifts'], ['honeymoon', 'Honeymoon', 'honeymoon', 'wide', 'Money and gifts'], ['registry', 'Gift registry', 'registry', 'wide', 'Money and gifts'],
+    ['mood', 'Mood board', 'mood', 'wide', 'Ideas and words'], ['music', 'Music', 'music', 'wide', 'Ideas and words'], ['vows', 'Vows', 'vows', 'wide', 'Ideas and words'],
+    ['settings', 'Settings', 'settings', 'wide', 'This planner'], ['more', 'More', 'more', 'narrow']
   ];
-  var UNDER_MORE = ['vendors', 'checklist', 'seating', 'timeline', 'settings'];
+  var UNDER_MORE = NAV.filter(function (n) { return n[3] === 'wide'; }).map(function (n) { return n[0]; });
   App.NAV = NAV;
 
   function route() {
@@ -120,6 +126,17 @@
     var v = { id: Store.uid(), name: values.newVendor, service: '', status: 'considering', contact: '', phone: '', email: '', website: '', included: '', contract: '', signed: false };
     S.vendors.push(v); return v.id;
   };
+  // Only ordinary web addresses become links, so a pasted "javascript:" address does nothing.
+  App.webLink = function (u) { return /^https?:\/\//i.test(u) ? u : /^[\w-]+(\.[\w-]+)+([/?#].*)?$/.test(u) ? 'https://' + u : null; };
+  App.outLink = function (url, label, cls) { return h('a', { class: cls || null, href: url, target: '_blank', rel: 'noopener noreferrer' }, label); };
+  App.canShareText = function () { return UI.isTouch() && !!root.navigator.share; };
+  App.shareText = function (title, text, plan) {
+    var n = root.navigator, b = plan || 'Nothing was shared.';
+    if (App.canShareText()) return n.share({ title: title, text: text }).catch(function (e) { if (e.name !== 'AbortError') UI.toast('Sharing did not work here. ' + b); });
+    if (n.clipboard) return n.clipboard.writeText(text).then(function () { UI.toast('Copied. Paste it into a message or email.'); }, function () { UI.toast('Copying was blocked. ' + b); });
+    UI.toast('Copying is not available here. ' + b);
+  };
+  App.shareBtn = function (label, title, text, key) { return btn((App.canShareText() ? 'Share ' : 'Copy ') + label, function () { App.shareText(title, text()); }, '', key); };
   App.isIOS = /iPhone|iPad|iPod/.test(root.navigator.userAgent) || (root.navigator.platform === 'MacIntel' && root.navigator.maxTouchPoints > 1);
   App.installed = root.navigator.standalone === true || root.matchMedia('(display-mode: standalone)').matches;
 })(window);

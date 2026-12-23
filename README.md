@@ -1,15 +1,18 @@
 # Wedding planner
 
-A phone-first wedding planner that works offline. It has no account, no server and no tracking. Everything entered stays in the browser on that one device.
+A phone-first wedding planner that works offline. It has no account, no server of its own and no tracking. Everything entered stays in the browser on that one device.
 
-It covers a countdown, budget, payments, vendors, guests, checklist, seating and a day-of timeline.
+It covers a countdown, budget, payments, vendors, guests, checklist, seating and a day-of timeline. It also has a honeymoon planner with its own budget, a gift registry, vendor tips, a mood board, music lists, the bridal party, vows, weather for the wedding week, and a tracker for costs split with friends.
 
 ## Things to know
 
 - **It does not sync.** Two phones means two separate plans. A backup file can copy a plan to another phone, but it replaces what is there.
 - **Phones can erase saved website data.** Use Settings, then Back up now, and keep the file somewhere else.
 - **On iPhone, add it to the Home Screen before entering anything.** The Home Screen app and Safari keep separate data.
-- **It ships with no prices, names or vendors.** The checklist is a suggested plan and can be edited.
+- **It ships with no prices, names or vendors.** The checklist is a suggested plan and can be edited. The tips page lists typical US amounts as estimates, with their source, and never fills them in.
+- **Weather is the only page that goes online**, and only when a button there is tapped. It sends a town and dates to [Open-Meteo](https://open-meteo.com/), which is free for non-commercial use, so do not add ads or charge for this app. All of that code is in `js/weather.js`.
+- **Covers are not locks.** The dress and vows pages can be hidden behind a button, but anyone using the phone can open them.
+- **Backups contain everything**, including mood board photos and vows.
 
 ## How the budget works
 
@@ -17,6 +20,7 @@ It covers a countdown, budget, payments, vendors, guests, checklist, seating and
 - Expected cost is the actual bill, or else the quote, or else the plan.
 - Paid + still owed = expected cost, for every item, category and total.
 - Contingency is part of the total budget and is never counted as a cost.
+- The honeymoon budget and shared costs are separate and never change the wedding totals. Vendor tips join the budget only if asked to, as one item.
 - `js/calc.js` holds all of the arithmetic. The Budget page cross-checks its own totals.
 
 ## Run it on a computer

@@ -8,7 +8,7 @@
   App.views.home = function () {
     var S = App.S, today = App.today(), wd = S.settings.weddingDate, b = Calc.budget(S), t = b.total;
     return { title: 'Home', body: [
-      countdown(wd, today), installNotice(), problems(), welcome(), backupReminder(),
+      countdown(wd, today), installNotice(), problems(), welcome(), backupReminder(), App.weatherNotice(today),
       h('section', { class: 'block' }, h('div', { class: 'block-head' }, h('h2', null, 'Next three things due')), nextThree(today)),
       h('section', { class: 'block' }, h('div', { class: 'block-head' }, h('h2', null, 'Budget at a glance'), h('a', { href: '#/budget' }, 'Open budget')),
         S.items.length ? [bar(b), App.ledger([
@@ -33,8 +33,8 @@
     UI.form({
       title: 'Your wedding', fields: [{ key: 'weddingDate', label: 'Wedding date', type: 'date', value: s.weddingDate }, { key: 'names', label: 'Your names (optional)', value: s.names, caps: 'words', help: 'Shown on Home and on the day-of timeline.' }],
       check: function (v) { return v.weddingDate ? {} : { weddingDate: 'Choose a date.' }; },
-      onSubmit: function (v) { App.change(function (S) { S.settings.weddingDate = v.weddingDate; S.settings.names = v.names; }, 'Date saved'); },
-      remove: s.weddingDate ? { label: 'Clear date', run: function (close) { close(); App.change(function (S) { S.settings.weddingDate = null; }, 'Date cleared', true); } } : null
+      onSubmit: function (v) { App.change(function (S) { if (S.settings.weddingDate !== v.weddingDate) App.dateMoved(S); S.settings.weddingDate = v.weddingDate; S.settings.names = v.names; }, 'Date saved'); },
+      remove: s.weddingDate ? { label: 'Clear date', run: function (close) { close(); App.change(function (S) { S.settings.weddingDate = null; App.dateMoved(S); }, 'Date cleared', true); } } : null
     });
   }
 
@@ -48,10 +48,11 @@
     var next = Calc.nextDue(App.S, today, 3);
     if (!next.length) return h('p', { class: 'empty' }, 'Nothing is due. Add payments or checklist dates to see them here.');
     return h('ul', { class: 'rows' }, next.map(function (x) {
-      var pay = x.type === 'payment', title = pay ? App.paymentTitle(x.ref) : x.ref.title, sub = pay ? Calc.KIND_LABEL[x.ref.kind] + ' ' + money(Calc.signed(x.ref)) : 'Checklist';
+      var pay = x.type === 'payment', trip = x.type === 'trip', title = pay ? App.paymentTitle(x.ref) : trip ? x.ref.name : x.ref.title;
+      var sub = pay ? Calc.KIND_LABEL[x.ref.kind] + ' ' + money(Calc.signed(x.ref)) : trip ? 'Honeymoon ' + money(Calc.tripFigures(x.ref).owed) : 'Checklist';
       return h('li', { class: 'row' },
-        h('button', { type: 'button', class: 'tick', role: 'checkbox', 'aria-checked': 'false', 'aria-label': (pay ? 'Mark paid: ' : 'Mark done: ') + title, 'data-key': 'n-' + x.id, onclick: function () { if (pay) App.markPaid(x.id); else setDone(x.id, true); } }),
-        h('button', { type: 'button', class: 'main', 'data-key': 'no-' + x.id, onclick: function () { if (pay) App.paymentForm(x.ref); else taskForm(x.ref); } }, h('b', null, title), h('span', { class: 'num' }, sub + ' · ' + App.date(x.due))),
+        h('button', { type: 'button', class: 'tick', role: 'checkbox', 'aria-checked': 'false', 'aria-label': (pay || trip ? 'Mark paid: ' : 'Mark done: ') + title, 'data-key': 'n-' + x.id, onclick: function () { if (pay) App.markPaid(x.id); else if (trip) App.tripPaid(x.id); else setDone(x.id, true); } }),
+        h('button', { type: 'button', class: 'main', 'data-key': 'no-' + x.id, onclick: function () { if (pay) App.paymentForm(x.ref); else if (trip) App.tripForm(x.ref); else taskForm(x.ref); } }, h('b', null, title), h('span', { class: 'num' }, sub + ' · ' + App.date(x.due))),
         h('span', { class: 'tag' + (x.days < 0 ? ' late' : '') }, App.when(x.days)));
     }));
   }
@@ -151,7 +152,7 @@
             h('span', { class: 'time' }, e.time ? App.time(e.time) : 'No time', e.time && e.time < '04:00' ? h('small', null, 'after midnight') : null),
             h('span', { class: 'main' }, h('b', null, e.title), e.where ? h('span', null, e.where) : null, e.who ? h('span', null, e.who) : null, e.notes ? h('span', { class: 'pre' }, e.notes) : null)));
         }))),
-        h('div', { class: 'actions' }, btn(UI.isTouch() && root.navigator.share ? 'Share as text' : 'Copy as text', shareText, 'primary', 'tl-share'), btn('Print', print, '', 'tl-print'), btn('Save as a page', savePage, '', 'tl-page')),
+        h('div', { class: 'actions' }, btn(App.canShareText() ? 'Share as text' : 'Copy as text', function () { App.shareText('Day-of timeline', App.timelineText(), 'Try Save as a page.'); }, 'primary', 'tl-share'), btn('Print', print, '', 'tl-print'), btn('Save as a page', savePage, '', 'tl-page')),
         h('p', { class: 'muted small' }, 'Sharing sends a copy. Later changes here will not reach people who already have it. If Print does nothing, use Save as a page, open the file, and print it from there.')
       ] : [h('div', { class: 'notice' }, h('h2', null, 'Plan the day itself'), h('p', null, 'Add each moment with a time, place and who is needed. You can start from a simple outline and fill in the times.'), h('div', { class: 'actions' }, btn('Start from an outline', function () {
         App.change(function (S) { OUTLINE.forEach(function (t) { S.events.push({ id: Store.uid(), time: '', title: t, where: '', who: '', notes: '' }); }); }, 'Outline added', true);
@@ -176,12 +177,6 @@
       return [(fullTime(e) || 'Time to come') + '  ' + e.title, e.where ? '   Where: ' + e.where : '', e.who ? '   Who: ' + e.who : '', e.notes ? '   ' + e.notes.replace(/\n/g, '\n   ') : ''].filter(Boolean).join('\n');
     }).join('\n') + '\n';
   };
-  function shareText() {
-    var text = App.timelineText(), n = root.navigator;
-    if (UI.isTouch() && n.share) return n.share({ title: 'Day-of timeline', text: text }).catch(function (e) { if (e.name !== 'AbortError') UI.toast('Sharing did not work here. Try Save as a page.'); });
-    if (n.clipboard) return n.clipboard.writeText(text).then(function () { UI.toast('Copied. Paste it into a message or email.'); }, function () { UI.toast('Copying was blocked. Try Save as a page.'); });
-    UI.toast('Copying is not available here. Try Save as a page.');
-  }
   function sheetNodes() {
     var H = heading();
     return [h('h1', null, H.title), h('p', null, H.sub), h('table', null, h('thead', null, h('tr', null, ['Time', 'What', 'Where', 'Who', 'Notes'].map(function (x) { return h('th', { scope: 'col' }, x); }))),
@@ -203,11 +198,20 @@
     var note = {
       vendors: S.vendors.length ? S.vendors.filter(function (v) { return v.status === 'booked' || v.status === 'done'; }).length + ' booked of ' + S.vendors.length : 'Contacts, contracts and status',
       checklist: S.tasks.filter(function (t) { return !t.done; }).length + ' left', seating: coming.length ? coming.filter(function (g) { return g.tableId; }).length + ' of ' + coming.length + ' seated' : 'Tables and who sits where',
-      timeline: S.events.length ? App.plural(S.events.length, 'moment') : 'Share or print the plan for the day', settings: 'Backup, theme and date' + (age === null ? '' : ' · last backup ' + (age === 0 ? 'today' : App.plural(age, 'day') + ' ago'))
+      timeline: S.events.length ? App.plural(S.events.length, 'moment') : 'Share or print the plan for the day',
+      party: S.party.length ? App.plural(S.party.length, 'person', 'people') : 'Who is wearing what and doing what', weather: S.weather.place ? S.weather.place.name : 'For the wedding week',
+      tips: S.tips.length ? money(Calc.tipTotals(S).total) + ' in total' : 'What to hand out on the day', owed: S.friends.length ? money(Calc.sharedTotals(S).outstanding) + ' still to come back' : 'Costs you split with others',
+      honeymoon: S.honeymoon.place || 'Its own plan and budget', registry: S.registry.length ? Calc.registryTotals(S).got + ' of ' + Calc.registryTotals(S).wanted + ' received' : 'What you asked for and what has arrived',
+      mood: S.colors.length || S.ideas.length ? App.plural(S.colors.length, 'color') + ', ' + App.plural(S.ideas.length, 'idea') : 'Colors, flowers and dress ideas', music: S.songs.length ? App.plural(S.songs.length, 'song') : 'Must-plays and do-not-plays',
+      vows: S.vows.text ? App.plural(Calc.wordCount(S.vows.text), 'word') : 'A quiet place to write', settings: 'Backup, theme and date' + (age === null ? '' : ' · last backup ' + (age === 0 ? 'today' : App.plural(age, 'day') + ' ago'))
     };
-    return { title: 'More', body: h('section', { class: 'block' }, h('ul', { class: 'rows' }, App.NAV.filter(function (n) { return n[3] === 'wide'; }).map(function (n) {
-      return h('li', null, h('a', { class: 'row', href: '#/' + n[0] }, UI.icon(n[2]), h('span', { class: 'main' }, h('b', null, n[1]), h('span', null, note[n[0]])), UI.icon('chevron', 'chev')));
-    }))) };
+    var groups = [];
+    App.NAV.forEach(function (n) { if (n[4] && groups.indexOf(n[4]) < 0) groups.push(n[4]); });
+    return { title: 'More', body: groups.map(function (g) {
+      return h('section', { class: 'block' }, h('h2', null, g), h('ul', { class: 'rows' }, App.NAV.filter(function (n) { return n[4] === g; }).map(function (n) {
+        return h('li', null, h('a', { class: 'row', href: '#/' + n[0] }, UI.icon(n[2]), h('span', { class: 'main' }, h('b', null, n[1]), h('span', null, note[n[0]])), UI.icon('chevron', 'chev')));
+      })));
+    }) };
   };
 
   var THEMES = [['eucalyptus', 'Eucalyptus'], ['harbor', 'Harbor'], ['plum', 'Plum'], ['evening', 'Evening']];
@@ -222,6 +226,8 @@
         h('div', { class: 'actions' }, btn('Back up now', backup, 'primary', 'backup'), btn('Restore a backup', function () { file.click(); }, '', 'restore'), Store.beforeRestore() ? btn('Undo last restore', undoRestore, '', 'undo-restore') : null), file),
       h('section', { class: 'block' }, h('h2', null, 'Two phones do not sync'),
         h('p', null, 'This planner has no account and no server. If two people use it, each phone has its own separate plan. You can send a backup file to another phone and restore it there, but that replaces everything on that phone, and later changes do not travel between them. Keep one phone as the main copy.')),
+      h('section', { class: 'block' }, h('h2', null, 'What leaves this device'),
+        h('p', null, 'Nothing, unless you ask for it. Weather is the only page that goes online, and only when you tap a button there. It sends the town you searched for and the dates to Open-Meteo.com. Like any website, that service can also see your internet address and the web address of this planner. Your names, guests, money, photos and vows are never sent.')),
       h('section', { class: 'block' }, h('h2', null, 'Color theme'), h('div', { class: 'themes', role: 'radiogroup', 'aria-label': 'Color theme' }, THEMES.map(function (t) {
         return h('button', { type: 'button', class: 'theme', role: 'radio', 'aria-checked': s.theme === t[0] ? 'true' : 'false', 'data-theme': t[0], 'data-key': 'th-' + t[0], onclick: function () { S.settings.theme = t[0]; App.store(); App.render(); } }, h('i', null), t[1]);
       }))),
@@ -230,7 +236,7 @@
         settingRow('Currency', s.currency, currencyForm, 'sc'),
         settingRow('Guest count for costs', String(Calc.headcount(S).count), App.headcountForm, 'sg'))),
       h('section', { class: 'block' }, h('h2', null, 'Spreadsheets'), h('p', { class: 'muted small' }, 'CSV files open in Excel. They are for reading and sums. Only a backup file can restore the planner.'),
-        h('div', { class: 'actions' }, btn('Budget', function () { App.exportCSV('budget'); }), btn('Payments', function () { App.exportCSV('payments'); }), btn('Guests', function () { App.exportCSV('guests'); }))),
+        h('div', { class: 'actions' }, btn('Budget', function () { App.exportCSV('budget'); }), btn('Payments', function () { App.exportCSV('payments'); }), btn('Guests', function () { App.exportCSV('guests'); }), btn('Honeymoon', function () { App.exportCSV('honeymoon'); }), btn('Tips', function () { App.exportCSV('tips'); }), btn('Paying me back', function () { App.exportCSV('paid-back'); }))),
       App.installed ? null : h('section', { class: 'block' }, h('h2', null, 'Install on iPhone'), h('div', { class: 'notice' }, installSteps())),
       h('section', { class: 'block' }, h('h2', null, 'Start over'), h('p', { class: 'muted small' }, 'Erases the whole plan from this device. Make a backup first if you might want it.'), h('div', { class: 'actions' }, btn('Erase everything', eraseAll, 'danger', 'erase')))
     ] };
@@ -244,13 +250,13 @@
 
   function backup() {
     var now = new Date();
-    UI.saveFile('wedding-planner-backup-' + App.today() + '.json', 'application/json', Store.backupText(App.S, now)).then(function (r) {
+    UI.saveFile('wedding-planner-backup-' + App.today() + '.json', 'application/json', Store.backupText(App.S, now, root.Photos.all())).then(function (r) {
       if (r === 'cancelled') return UI.toast('Backup cancelled. Nothing was saved.');
       App.S.lastBackupAt = now.toISOString(); App.S.changesSinceBackup = 0; App.store(); App.render();
       UI.toast('Backup file created. Check that it is where you want it.');
     });
   }
-  function counts(S) { return [App.plural(S.items.length, 'budget item'), App.plural(S.payments.length, 'payment'), App.plural(S.vendors.length, 'vendor'), App.plural(S.guests.length, 'guest')].join(', '); }
+  function counts(S) { return [App.plural(S.items.length, 'budget item'), App.plural(S.payments.length, 'payment'), App.plural(S.vendors.length, 'vendor'), App.plural(S.guests.length, 'guest')].concat(S.ideas.length ? App.plural(S.ideas.length, 'mood board idea') : [], S.songs.length ? App.plural(S.songs.length, 'song') : [], S.vows.text ? 'vows' : []).join(', '); }
   function offerRestore(text) {
     var r = Store.readBackup(text);
     if (!r.ok) return UI.ask({ title: 'This file cannot be restored', body: r.error, no: 'Close', yes: 'Choose another', run: function () { var f = doc.querySelector('[data-key="restore-file"]'); if (f) f.click(); } });
@@ -260,7 +266,9 @@
       run: function () {
         var kept = Store.keepBeforeRestore(App.S);
         r.state.lastBackupAt = r.exportedAt; r.state.changesSinceBackup = 0; r.state.settings.welcomeDone = true;
-        if (App.replace(r.state)) UI.toast(kept ? 'Backup restored. You can undo this in Settings.' : 'Backup restored.');
+        var saved = App.replace(r.state);
+        if (Object.keys(r.photos).length) root.Photos.putAll(r.photos).then(App.render, function () { UI.toast('The plan was restored, but its photos could not be saved on this device.'); });
+        if (saved) UI.toast(kept ? 'Backup restored. You can undo this in Settings.' : 'Backup restored.');
         else UI.toast('The backup is showing but could not be saved on this device.');
       }
     });
@@ -272,8 +280,8 @@
     UI.ask({ title: 'Go back to the plan before the restore?', body: ['That plan has ' + counts(old) + '.', 'Anything you changed since the restore will be swapped out.'], yes: 'Go back', run: function () { Store.keepBeforeRestore(App.S); App.replace(old); UI.toast('Your earlier plan is back'); } });
   }
   function eraseAll() {
-    UI.ask({ title: 'Erase the whole plan?', body: 'This deletes everything on this device: ' + counts(App.S) + ', and the checklist. It cannot be undone without a backup file.', yes: 'Erase everything', danger: true, run: function () {
-      var theme = App.S.settings.theme; Store.erase(); var fresh = Store.blank(); fresh.settings.theme = theme; App.replace(fresh); root.location.hash = '#/home'; UI.toast('Everything was erased');
+    UI.ask({ title: 'Erase the whole plan?', body: 'This deletes everything on this device: ' + counts(App.S) + ', the checklist and everything else you have added. It cannot be undone without a backup file.', yes: 'Erase everything', danger: true, run: function () {
+      var theme = App.S.settings.theme; Store.erase(); root.Photos.clear().catch(function () { /* there was nothing to clear */ }); var fresh = Store.blank(); fresh.settings.theme = theme; App.replace(fresh); root.location.hash = '#/home'; UI.toast('Everything was erased');
     } });
   }
 })(window);
