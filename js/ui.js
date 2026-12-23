@@ -1,0 +1,233 @@
+/* ui.js — small building blocks: elements, sheets, forms, messages, files.
+   Text is always set as text, never as HTML, so nothing typed or restored can run as code. */
+(function (root) {
+  'use strict';
+  var Calc = root.Calc, doc = root.document;
+
+  function h(tag, props) {
+    var el = doc.createElement(tag), kids = Array.prototype.slice.call(arguments, 2);
+    Object.keys(props || {}).forEach(function (k) {
+      var v = props[k];
+      if (v === null || v === undefined || v === false) return;
+      if (k === 'class') el.className = v;
+      else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v);
+      else if (k === 'key') el.dataset.key = v;
+      else if (k === 'value' || k === 'checked') el[k] = v;
+      else el.setAttribute(k, v === true ? '' : v);
+    });
+    add(el, kids);
+    return el;
+  }
+  function add(el, kids) {
+    kids.forEach(function (k) {
+      if (k === null || k === undefined || k === false) return;
+      if (Array.isArray(k)) add(el, k);
+      else el.appendChild(typeof k === 'object' ? k : doc.createTextNode(String(k)));
+    });
+    return el;
+  }
+
+  var PATHS = {
+    home: 'M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z',
+    budget: 'M5 4h14v16H5zM8 8h8M8 12h4M8 16h4M15 12h1M15 16h1',
+    payments: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4',
+    guests: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 20c0-3.5 2.5-6 6-6s6 2.5 6 6M16 4.500a3.5 3.5 0 0 1 0 6M18 14.500c2 .8 3 2.8 3 5.5',
+    more: 'M5 7h14M5 12h14M5 17h14',
+    vendors: 'M4 9l1.5-5h13L20 9M5 9v11h14V9M4 9h16M10 20v-6h4v6',
+    checklist: 'M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2',
+    seating: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 3v1.500M12 19.500V21M3 12h1.500M19.5 12H21',
+    timeline: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
+    settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM9 19.500a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+    chevron: 'M9 5l7 7-7 7'
+  };
+  function icon(name, cls) {
+    var ns = 'http://www.w3.org/2000/svg', s = doc.createElementNS(ns, 'svg'), p = doc.createElementNS(ns, 'path');
+    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'icon' + (cls ? ' ' + cls : '')); s.setAttribute('aria-hidden', 'true');
+    p.setAttribute('d', PATHS[name]); s.appendChild(p); return s;
+  }
+
+  function btn(label, onclick, cls, key) { return h('button', { type: 'button', class: 'btn' + (cls ? ' ' + cls : ''), onclick: onclick, key: key }, label); }
+
+  /* ---------- messages ---------- */
+  var toastEl = null, toastTimer = null;
+  function toast(message, action) {
+    if (toastEl) toastEl.remove();
+    clearTimeout(toastTimer);
+    toastEl = h('div', { class: 'toast', role: 'status' }, h('span', null, message),
+      action ? h('button', { type: 'button', onclick: function () { hideToast(); action.run(); } }, action.label) : null);
+    // Sheets sit in the browser's top layer, so a message has to live inside the one on top to be seen.
+    var open = doc.querySelectorAll('dialog[open]');
+    (open.length ? open[open.length - 1] : doc.body).appendChild(toastEl);
+    toastTimer = setTimeout(hideToast, action ? 9000 : 4500);
+  }
+  function hideToast() { if (toastEl) { toastEl.remove(); toastEl = null; } }
+
+  /* ---------- sheets ---------- */
+  var live = []; // open sheets that redraw when the data changes
+
+  function sheet(title, build, onclose) {
+    var body = h('div', { class: 'sheet-body' }), head = h('h2', { id: 'sheet-' + Date.now() + live.length });
+    var d = h('dialog', { 'aria-labelledby': head.id }, h('div', { class: 'sheet-head' }, head, btn('Close', function () { d.close(); }, 'quiet')), body);
+    var entry = { draw: function () {
+      var top = d.scrollTop, content = build(api);
+      if (!content) { d.close(); return; }
+      head.textContent = typeof title === 'function' ? title() : title;
+      body.replaceChildren(); add(body, [content]); d.scrollTop = top;
+    } };
+    var api = { close: function () { d.close(); }, redraw: entry.draw };
+    d.addEventListener('close', function () { live = live.filter(function (x) { return x !== entry; }); d.remove(); if (onclose) onclose(); refocus(); });
+    doc.body.appendChild(d); live.push(entry); remember(); d.showModal(); entry.draw();
+    return api;
+  }
+  function redrawSheets() { live.slice().forEach(function (x) { x.draw(); }); }
+
+  // Buttons are rebuilt on every change, so focus is handed back by name.
+  var focusStack = [];
+  function remember() { var a = doc.activeElement; focusStack.push(a && a.dataset ? a.dataset.key : null); }
+  function refocus() {
+    var key = focusStack.pop();
+    if (!key) return;
+    var el = doc.querySelector('[data-key="' + key + '"]');
+    if (el) el.focus({ preventScroll: true });
+  }
+
+  function ask(o) {
+    var d = h('dialog', { 'aria-label': o.title },
+      h('div', { class: 'sheet-body stack' }, h('h2', null, o.title), (Array.isArray(o.body) ? o.body : [o.body]).map(function (t) { return typeof t === 'string' ? h('p', null, t) : t; })),
+      h('div', { class: 'sheet-foot' }, btn(o.no || 'Cancel', function () { d.close(); }), btn(o.yes, function () { d.close(); o.run(); }, o.danger ? 'danger' : 'primary')));
+    d.addEventListener('close', function () { d.remove(); refocus(); });
+    doc.body.appendChild(d); remember(); d.showModal();
+  }
+
+  /* ---------- forms ---------- */
+  var formCount = 0;
+
+  /* spec: title, fields, submit label, check(values) → { fieldKey: 'message' } for anything wrong, onSubmit(values) once all is well,
+     live(values) → text lines, onChange(key, values, set), remove: { label, run } */
+  function form(spec) {
+    var n = ++formCount, controls = {}, liveBox = spec.live ? h('div', { class: 'live', 'aria-live': 'polite' }) : null;
+    var d, body = h('div', { class: 'sheet-body' });
+
+    spec.fields.forEach(function (f) {
+      if (f.type === 'live') { body.appendChild(liveBox); return; }
+      if (f.type === 'note') { var note = h('p', { class: 'muted small field' }, f.label); controls[f.key] = { wrap: note, get: function () { return undefined; } }; body.appendChild(note); return; }
+      body.appendChild(control(f).wrap);
+    });
+    if (liveBox && !liveBox.parentNode) body.appendChild(liveBox);
+
+    function control(f) {
+      var id = 'f' + n + '-' + f.key, helpId = id + '-help', errId = id + '-err', input, wrap;
+      var err = h('p', { class: 'err', id: errId, hidden: true });
+      var common = { id: id, name: f.key, 'aria-describedby': (f.help ? helpId + ' ' : '') + errId, placeholder: f.placeholder, autocomplete: 'off' };
+      if (f.type === 'check') {
+        input = h('input', { type: 'checkbox', id: id, checked: !!f.value });
+        wrap = h('div', null, h('label', { class: 'check', for: id }, input, h('span', null, f.label)), f.help ? h('p', { class: 'help muted small', id: helpId }, f.help) : null);
+      } else {
+        if (f.type === 'textarea') input = h('textarea', Object.assign(common, { rows: f.rows || 3 }));
+        else if (f.type === 'select') {
+          input = h('select', common);
+          f.options.forEach(function (o) {
+            if (o.options) input.appendChild(h('optgroup', { label: o.group }, o.options.map(function (p) { return h('option', { value: p.value }, p.label); })));
+            else input.appendChild(h('option', { value: o.value }, o.label));
+          });
+        } else {
+          var t = { money: 'text', percent: 'text', count: 'text' }[f.type] || f.type || 'text';
+          input = h('input', Object.assign(common, { type: t, inputmode: { money: 'decimal', percent: 'decimal', count: 'numeric' }[f.type],
+            autocapitalize: f.type === 'email' || f.type === 'url' ? 'none' : f.caps || null, maxlength: f.type === 'money' ? 18 : null }));
+        }
+        input.value = shown(f, f.value);
+        wrap = h('div', { class: 'field' + (f.type === 'money' ? ' money' : '') }, h('label', { for: id }, f.label), input, f.help ? h('p', { class: 'help', id: helpId }, f.help) : null, err);
+      }
+      input.addEventListener('input', function () { setError(c, null); if (spec.onChange) spec.onChange(f.key, read().values, set); refresh(); });
+      var c = controls[f.key] = { field: f, input: input, wrap: wrap, err: err, get: function () { return parse(f, input); } };
+      return c;
+    }
+    function shown(f, v) {
+      if (v === null || v === undefined) return '';
+      if (f.type === 'money') return Calc.decimal(v);
+      if (f.type === 'percent') return Calc.formatPercent(v).replace('%', '');
+      return String(v);
+    }
+    function parse(f, input) {
+      if (f.type === 'check') return { value: input.checked };
+      var v = input.value;
+      if (f.type === 'money' || f.type === 'percent') {
+        var r = f.type === 'money' ? Calc.parseMoney(v) : Calc.parsePercent(v);
+        if (!r.ok) return { value: null, error: r.error };
+        return f.required && r.value === null ? { value: null, error: 'Enter an amount.' } : { value: r.value };
+      }
+      if (f.type === 'count') {
+        v = v.trim();
+        if (v === '') return { value: null };
+        return /^\d{1,5}$/.test(v) ? { value: Number(v) } : { value: null, error: 'Enter a whole number.' };
+      }
+      if (f.type === 'date') return input.validity && input.validity.badInput ? { value: null, error: 'Enter a full date.' } : { value: Calc.isDate(v) ? v : null };
+      if (f.type === 'select') return { value: v };
+      v = v.trim();
+      return f.required && !v ? { value: v, error: f.required === true ? 'This is needed.' : f.required } : { value: v };
+    }
+    function read() {
+      var values = {}, errors = {};
+      Object.keys(controls).forEach(function (k) {
+        var r = controls[k].get();
+        if (!r) return;
+        values[k] = r.value;
+        if (r.error && !controls[k].wrap.hidden) errors[k] = r.error;
+      });
+      return { values: values, errors: errors };
+    }
+    function set(key, value) { var c = controls[key]; if (c.field.type === 'check') c.input.checked = value; else c.input.value = shown(c.field, value); }
+    function setError(c, text) { if (!c.err) return; c.err.textContent = text || ''; c.err.hidden = !text; if (text) c.input.setAttribute('aria-invalid', 'true'); else c.input.removeAttribute('aria-invalid'); }
+    function refresh() {
+      var values = read().values;
+      spec.fields.forEach(function (f) { if (f.show && controls[f.key]) controls[f.key].wrap.hidden = !f.show(values); });
+      if (liveBox) {
+        var lines = spec.live(values) || [];
+        liveBox.replaceChildren(); add(liveBox, lines.map(function (t) { return h('p', null, t); })); liveBox.hidden = !lines.length;
+      }
+    }
+    function submit(ev) {
+      ev.preventDefault();
+      var r = read(), errors = r.errors;
+      if (spec.check) errors = Object.assign({}, spec.check(r.values), errors);
+      if (!Object.keys(errors).length) spec.onSubmit(r.values);
+      var first = null;
+      Object.keys(controls).forEach(function (k) { if (controls[k].input) { setError(controls[k], errors[k]); if (errors[k] && !first) first = controls[k]; } });
+      if (first) { first.input.focus(); first.wrap.scrollIntoView({ block: 'center' }); return; }
+      d.close();
+    }
+
+    var title = h('h2', { id: 'form-' + n }, spec.title);
+    d = h('dialog', { 'aria-labelledby': 'form-' + n }, h('form', { novalidate: true, onsubmit: submit }, h('div', { class: 'sheet-head' }, title, btn('Cancel', function () { d.close(); }, 'quiet')), body,
+      h('div', { class: 'sheet-foot' }, spec.remove ? btn(spec.remove.label || 'Delete', function () { spec.remove.run(function () { d.close(); }); }, 'danger') : null, h('button', { type: 'submit', class: 'btn primary' }, spec.submit || 'Save'))));
+    d.addEventListener('close', function () { d.remove(); refocus(); });
+    doc.body.appendChild(d); refresh(); remember(); d.showModal();
+    // Leave the keyboard down when editing; bring it up when there is something new to type.
+    if (spec.focus && controls[spec.focus]) controls[spec.focus].input.focus(); else { title.tabIndex = -1; title.focus(); title.style.outline = 'none'; }
+  }
+
+  /* ---------- files ---------- */
+  function isTouch() { return root.matchMedia('(pointer: coarse)').matches; }
+
+  // On phones the share sheet is the dependable way to save a file. Elsewhere it is an ordinary download.
+  function saveFile(name, type, text) {
+    var file = null;
+    try { file = new File([text], name, { type: type }); } catch (e) { /* very old browser */ }
+    if (file && isTouch() && root.navigator.canShare && root.navigator.canShare({ files: [file] })) {
+      return root.navigator.share({ files: [file] }).then(function () { return 'shared'; }, function (e) {
+        if (e && e.name === 'AbortError') return 'cancelled';
+        return download();
+      });
+    }
+    return Promise.resolve(download());
+    function download() {
+      var url = URL.createObjectURL(new Blob([text], { type: type }));
+      var a = h('a', { href: url, download: name, hidden: true });
+      doc.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+      return 'downloaded';
+    }
+  }
+
+  root.UI = { h: h, add: add, icon: icon, btn: btn, toast: toast, hideToast: hideToast, sheet: sheet, redrawSheets: redrawSheets, ask: ask, form: form, saveFile: saveFile, isTouch: isTouch };
+})(window);

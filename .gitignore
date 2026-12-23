@@ -1,0 +1,10 @@
+# Personal exports must never be committed
+wedding-planner-backup-*
+wedding-budget-*
+wedding-payments-*
+wedding-guests-*
+day-of-timeline*.html
+*.csv
+.claude/
+.DS_Store
+Thumbs.db
