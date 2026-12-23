@@ -49,6 +49,7 @@
     owed: 'M4 8h14M15 5l3 3-3 3M20 16H6M9 13l-3 3 3 3',
     calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M8 14h2M14 14h2M8 17h2',
     lists: 'M6 4h12v16H6zM9 9h6M9 12h6M9 15h4',
+    rules: 'M6 3h8l4 4v14H6zM14 3v4h4M9.500 14l2 2 3.500-4',
     find: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l4 4',
     chevron: 'M9 5l7 7-7 7'
   };

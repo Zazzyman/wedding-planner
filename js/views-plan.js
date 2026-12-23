@@ -268,7 +268,7 @@
     var S = App.S, coming = S.guests.filter(function (g) { return g.rsvp !== 'no'; }), age = backupAge();
     var note = {
       vendors: S.vendors.length ? S.vendors.filter(function (v) { return v.status === 'booked' || v.status === 'done'; }).length + ' booked of ' + S.vendors.length : 'Contacts, contracts and status',
-      checklist: S.tasks.filter(function (t) { return !t.done; }).length + ' left', seating: coming.length ? coming.filter(function (g) { return g.tableId; }).length + ' of ' + coming.length + ' seated' : 'Tables and who sits where',
+      checklist: S.tasks.filter(function (t) { return !t.done; }).length + ' left', nj: 'License, name change and sales tax', seating: coming.length ? coming.filter(function (g) { return g.tableId; }).length + ' of ' + coming.length + ' seated' : 'Tables and who sits where',
       calendar: S.appointments.length ? App.plural(S.appointments.filter(function (a) { return a.date >= App.today(); }).length, 'appointment') + ' ahead' : 'Appointments, payments and dates', lists: S.lists.length ? App.plural(S.lists.length, 'list') : 'Packing, photos, questions to ask',
       timeline: S.events.length ? App.plural(S.events.length, 'moment') : 'Share or print the plan for the day',
       party: S.party.length ? App.plural(S.party.length, 'person', 'people') : 'Who is wearing what and doing what', weather: S.weather.place ? S.weather.place.name : 'For the wedding week',

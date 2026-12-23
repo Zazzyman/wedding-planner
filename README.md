@@ -12,6 +12,7 @@ For the money, there is a spending limit, a month-by-month view of what is paid 
 - **Phones can erase saved website data.** Use Settings, then Back up now, and keep the file somewhere else.
 - **On iPhone, add it to the Home Screen before entering anything.** The Home Screen app and Safari keep separate data.
 - **It ships with no prices, names or vendors.** The checklist is a suggested plan and can be edited. The tips page lists typical US amounts as estimates, with their source, and never fills them in.
+- **The license, name-change and sales tax notes are for New Jersey only.** They are on one page, `js/views-nj.js`, with a link and a date for every source, last read on 2026-12-23. The fees there are the state's own and never enter the budget. The starting checklist follows the same rules. Laws change, so read the sources again before relying on them.
 - **Weather is the only page that goes online**, and only when a button there is tapped. It sends a town and dates to [Open-Meteo](https://open-meteo.com/), which is free for non-commercial use, so do not add ads or charge for this app. All of that code is in `js/weather.js`.
 - **Covers are not locks.** The dress and vows pages can be hidden behind a button, but anyone using the phone can open them.
 - **Backups contain everything**, including vows, the money history and every photo.

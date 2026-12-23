@@ -545,6 +545,15 @@
   /* ---------- weather (stored in metric, shown either way) ---------- */
 
   function addDays(iso, n) { var d = new Date((dayNumber(iso) + n) * 86400000); return isoFromParts(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()); }
+  /* ---------- the marriage license (New Jersey: a 72-hour wait, then good for 30 days) ---------- */
+
+  function onWeekday(iso, step) { while ([0, 6].indexOf(new Date(dayNumber(iso) * 86400000).getUTCDay()) >= 0) iso = addDays(iso, step); return iso; }
+  // firstIssue: a license issued any earlier has expired by the wedding. from and to: our suggestion, four to two weeks before.
+  // last: the last weekday to apply so that 72 hours pass by the last weekday before the wedding.
+  function licenseDates(wd) {
+    return { firstIssue: addDays(wd, -30), from: onWeekday(addDays(wd, -28), 1), to: onWeekday(addDays(wd, -14), -1), last: onWeekday(addDays(onWeekday(addDays(wd, -1), -1), -3), -1) };
+  }
+
   // The wedding day with three days either side.
   function weddingWeek(wd) { return [-3, -2, -1, 0, 1, 2, 3].map(function (n) { return addDays(wd, n); }); }
   function forecastOpens(wd) { return addDays(wd, -15); }
@@ -800,7 +809,7 @@
     taskDue: taskDue, nextDue: nextDue, budgetCSV: budgetCSV, paymentsCSV: paymentsCSV, guestsCSV: guestsCSV, csvText: csvText, toCSV: toCSV,
     tripFigures: tripFigures, tripTotals: tripTotals, tipBase: tipBase, tipAmount: tipAmount, tipTotals: tipTotals, syncTips: syncTips,
     splitEvenly: splitEvenly, sharedTotals: sharedTotals, registryFigures: registryFigures, registryTotals: registryTotals,
-    addDays: addDays, weddingWeek: weddingWeek, forecastOpens: forecastOpens, pastDates: pastDates, pastSummary: pastSummary, temperature: temperature, rainfall: rainfall, wordCount: wordCount,
+    addDays: addDays, licenseDates: licenseDates, weddingWeek: weddingWeek, forecastOpens: forecastOpens, pastDates: pastDates, pastSummary: pastSummary, temperature: temperature, rainfall: rainfall, wordCount: wordCount,
     cashByMonth: cashByMonth, moneyLog: moneyLog, quoteTotal: quoteTotal, compareVendors: compareVendors, calendar: calendar, ics: ics, dayClock: dayClock, nowNext: nowNext, readHouseholds: readHouseholds,
     monthsCSV: monthsCSV, historyCSV: historyCSV, addressesCSV: addressesCSV, honeymoonCSV: honeymoonCSV, tipsCSV: tipsCSV, sharedCSV: sharedCSV,
     sortEvents: sortEvents, KIND_LABEL: KIND_LABEL, BASIS_LABEL: BASIS_LABEL

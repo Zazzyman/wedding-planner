@@ -75,7 +75,7 @@
     ['home', 'Home', 'home'], ['budget', 'Budget', 'budget'], ['payments', 'Payments', 'payments'],
     ['guests', 'Guests', 'guests'],
     ['find', 'Find', 'find', 'wide'],
-    ['calendar', 'Calendar', 'calendar', 'wide', 'Planning'], ['vendors', 'Vendors', 'vendors', 'wide', 'Planning'], ['checklist', 'Checklist', 'checklist', 'wide', 'Planning'], ['party', 'Bridal party', 'party', 'wide', 'Planning'], ['seating', 'Seating', 'seating', 'wide', 'Planning'],
+    ['calendar', 'Calendar', 'calendar', 'wide', 'Planning'], ['vendors', 'Vendors', 'vendors', 'wide', 'Planning'], ['checklist', 'Checklist', 'checklist', 'wide', 'Planning'], ['nj', 'New Jersey rules', 'rules', 'wide', 'Planning'], ['party', 'Bridal party', 'party', 'wide', 'Planning'], ['seating', 'Seating', 'seating', 'wide', 'Planning'],
     ['timeline', 'Day-of timeline', 'timeline', 'wide', 'Planning'], ['lists', 'Lists', 'lists', 'wide', 'Planning'], ['weather', 'Weather', 'weather', 'wide', 'Planning'],
     ['tips', 'Vendor tips', 'tips', 'wide', 'Money and gifts'], ['owed', 'Paying me back', 'owed', 'wide', 'Money and gifts'], ['honeymoon', 'Honeymoon', 'honeymoon', 'wide', 'Money and gifts'], ['registry', 'Gift registry', 'registry', 'wide', 'Money and gifts'],
     ['mood', 'Mood board', 'mood', 'wide', 'Ideas and words'], ['music', 'Music', 'music', 'wide', 'Ideas and words'], ['vows', 'Vows', 'vows', 'wide', 'Ideas and words'],

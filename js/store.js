@@ -8,35 +8,38 @@
   var KEY = 'wedding-planner:data';
   var KEY_BEFORE = 'wedding-planner:before-restore';
   var APP = 'wedding-planner';
-  var VERSION = 3; // 2 added the honeymoon, registry, tips, mood board, music, party, vows, weather and split costs.
+  var VERSION = 4; // 2 added the honeymoon, registry, tips, mood board, music, party, vows, weather and split costs.
                    // 3 added the spending limit, appointments, lists, quotes, receipt photos, the reply-by date and the money history.
+                   // 4 changed only the suggested license and certificate tasks, to fit New Jersey.
 
   var LOG_MAX = 2000;
   var CATEGORIES = ['Venue', 'Catering', 'Drinks', 'Cake and desserts', 'Attire and rings', 'Hair and makeup', 'Flowers and decor',
     'Photography and video', 'Music', 'Officiant and license', 'Invitations and stationery', 'Rentals', 'Transport and lodging', 'Favors and gifts', 'Other'];
 
   // A starting plan for the eight months to August 2027. Every line can be edited, moved or deleted.
+  // A line is a title, or a title with a note. The New Jersey rules behind the license lines are in views-nj.js.
   var CHECKLIST = {
     '2026-12': ['Pick two or three possible dates', 'Agree on an overall budget and who is contributing'],
     '2027-01': ['Settle the date with the ceremony and reception venues', 'Draft the guest list', 'Set a contingency in the budget', 'Shortlist photographers, caterers and music', 'Ask the people you want standing with you', 'Look into wedding insurance'],
     '2027-02': ['Book the caterer', 'Book the photographer', 'Book the music', 'Start looking for the dress, and ask how long orders and alterations take', 'Send save-the-dates', 'Reserve hotel rooms for out-of-town guests'],
-    '2027-03': ['Book the officiant', 'Book the florist', 'Choose outfits for the wedding party', 'Check passports if you are traveling for the honeymoon', 'Set up a gift registry'],
+    '2027-03': [['Book the officiant', 'The law lists who can perform a wedding. See New Jersey rules, under More.'], 'Book the florist', 'Choose outfits for the wedding party', 'Check passports if you are traveling for the honeymoon', 'Set up a gift registry'],
     '2027-04': ['Book hair and makeup, and ask about a trial', 'Order the cake', 'Order invitations', 'Reserve rentals such as chairs, linens and lighting', 'Arrange transport for the day'],
     '2027-05': ['Collect mailing addresses', 'Plan the ceremony with your officiant', 'Shop for rings', 'Schedule dress fittings', 'Plan the rehearsal and rehearsal dinner'],
-    '2027-06': ['Mail the invitations', 'Look up marriage license rules where you are marrying, including any waiting period and expiry', 'Have a menu tasting', 'Write your vows', 'Choose readings and songs'],
-    '2027-07': ['Follow up on missing RSVPs', 'Give the caterer the final headcount and allergies', 'Finish the seating plan', 'Draft the day-of timeline and share it with vendors', 'Have the final dress fitting', 'Apply for the marriage license', 'Confirm arrival times with every vendor'],
-    '2027-08': ['Pay final balances', 'Print the day-of timeline', 'Pack an emergency kit', 'Hand rings, license and vendor payments to someone you trust', 'Have the rehearsal', 'Get married'],
-    '2027-09': ['Send thank-you notes', 'Return rentals and check deposits came back', 'Order copies of the marriage certificate', 'Close out the budget and make a final backup']
+    '2027-06': ['Mail the invitations', ['Call the town registrar about the marriage license', 'Apply in the New Jersey town where either of you lives. Ask about appointments and how to pay.'], 'Have a menu tasting', 'Write your vows', 'Choose readings and songs'],
+    '2027-07': ['Follow up on missing RSVPs', 'Give the caterer the final headcount and allergies', 'Finish the seating plan', 'Draft the day-of timeline and share it with vendors', 'Have the final dress fitting', ['Apply for the marriage license', 'Go two to four weeks before the wedding, with a witness who is 18 or older. The license takes 72 hours and expires 30 days after it is issued.'], 'Ask two people to sign as witnesses at the ceremony', 'Confirm arrival times with every vendor'],
+    '2027-08': ['Pay final balances', ['Collect the marriage license', 'Check that it will not expire before the wedding.'], 'Print the day-of timeline', 'Pack an emergency kit', 'Hand rings, license and vendor payments to someone you trust', 'Have the rehearsal', 'Get married'],
+    '2027-09': ['Send thank-you notes', 'Return rentals and check deposits came back', ['Order certified copies of the marriage certificate', 'From the registrar in the town where you married, or the state office.'], ['If you are changing your name, tell Social Security, then update your driver’s license', 'New Jersey asks for the license change within two weeks of the name change. Bring a certified copy of the marriage certificate.'], 'Close out the budget and make a final backup']
   };
 
   // Starting points for the Lists page. Each is copied in only when asked for, and can then be edited.
   var STARTERS = [
     ['Emergency kit', ['Safety pins', 'Needle, thread and small scissors', 'Stain remover', 'Pain reliever and any medicine you need', 'Bandages and blister pads', 'Tissues', 'Hair pins and hair ties', 'Makeup for touch-ups', 'Deodorant', 'Mints', 'Phone charger and battery', 'Water and snacks', 'Flat shoes', 'Umbrella']],
+    ['Applying for the license', ['Both of us, in person', 'A witness who is 18 or older', 'Photo ID for each of us, such as a driver’s license or passport', 'Proof of address for whoever lives in New Jersey', 'Both Social Security numbers', 'The application fee', 'Each parent’s full name at birth and birthplace', 'The officiant’s name and mailing address', 'The ceremony town and date', 'Dates and places of any earlier marriage or civil union', 'Certified English translation of any papers in another language', 'The application, not signed yet']],
     ['Bring to the venue', ['Rings', 'Marriage license', 'Vows', 'Tip envelopes', 'Guest book and pens', 'Box for cards', 'Place cards and seating list', 'Favors', 'Decorations', 'Cake knife and server', 'A change of clothes', 'Printed day-of timeline']],
     ['Photos to take', ['The two of you', 'Each of you with your parents', 'Each of you with brothers and sisters', 'Grandparents', 'Both families together', 'The whole bridal party', 'Rings, flowers and invitation', 'The room before guests come in', 'Everyone together']],
     ['Honeymoon packing', ['Passports or ID', 'Tickets and booking confirmations', 'Bank cards and some cash', 'Medicine', 'Chargers and plug adapters', 'Sunscreen', 'Comfortable shoes', 'Something warm', 'Copies of your documents']],
-    ['Questions for a venue', ['What is included in the price?', 'What taxes, fees and service charges are added?', 'How many people fit seated, and with dancing?', 'When can we get in to set up, and when must we be out?', 'What does an extra hour cost?', 'Can we choose our own caterer and bring our own drinks?', 'What is the plan if it rains?', 'What are the deposit, cancellation and refund terms?', 'Do we need insurance?', 'Who will be there to help on the day?']],
-    ['Questions for a caterer', ['What is the price for each guest, and what does it include?', 'Are staff, rentals, service charge and tax extra?', 'When is the final headcount due, and can it change after that?', 'How do you handle allergies?', 'Is there a tasting, and is it free?', 'What do meals for children and vendors cost?', 'What happens to leftovers?', 'What are the deposit and cancellation terms?']],
+    ['Questions for a venue', ['What is included in the price?', 'What taxes, fees and service charges are added?', 'How many people fit seated, and with dancing?', 'When can we get in to set up, and when must we be out?', 'What does an extra hour cost?', 'Can we choose our own caterer and bring our own drinks?', 'Whose liquor license covers the drinks?', 'What is the plan if it rains?', 'What are the deposit, cancellation and refund terms?', 'Do we need insurance?', 'Who will be there to help on the day?']],
+    ['Questions for a caterer', ['What is the price for each guest, and what does it include?', 'Are staff, rentals, service charge and tax extra?', 'Does all of the service charge go to the staff?', 'When is the final headcount due, and can it change after that?', 'How do you handle allergies?', 'Is there a tasting, and is it free?', 'What do meals for children and vendors cost?', 'What happens to leftovers?', 'What are the deposit and cancellation terms?']],
     ['Questions for a photographer', ['Who will actually take the photos?', 'How many hours are included, and what does an extra hour cost?', 'When will we get the photos, and how many?', 'Can we print and share them freely?', 'Can we see one full wedding, not only the best shots?', 'What happens if you are ill?', 'Are travel and tax included?', 'What are the deposit and cancellation terms?']]
   ];
 
@@ -49,7 +52,7 @@
   function blank() {
     var tasks = [];
     Object.keys(CHECKLIST).forEach(function (m) {
-      CHECKLIST[m].forEach(function (t) { tasks.push({ id: uid(), month: m, title: t, due: null, done: false, notes: '' }); });
+      CHECKLIST[m].forEach(function (t) { tasks.push({ id: uid(), month: m, title: [].concat(t)[0], due: null, done: false, notes: [].concat(t)[1] || '' }); });
     });
     return {
       app: APP, version: VERSION, updatedAt: null, lastBackupAt: null, changesSinceBackup: 0,
@@ -96,6 +99,19 @@
     var f = p && w.forecast && stamp(w.forecast.at) ? { at: w.forecast.at, days: days(w.forecast.days) } : null;
     var h = p && w.past && stamp(w.past.at) && Array.isArray(w.past.years) ? { at: w.past.at, years: w.past.years.filter(function (y) { return y && date(y.date); }).slice(0, 10).map(function (y) { return { date: y.date, days: days(y.days) }; }) } : null;
     return { place: p, unit: oneOf(w.unit, ['F', 'C'], null), forecast: f, past: h };
+  }
+
+  // Plans begun before version 4 carry the old license lines. Only lines nobody has ticked, dated or written on are changed.
+  var OLD_TASKS = { 'Book the officiant': 'Book the officiant', 'Look up marriage license rules where you are marrying, including any waiting period and expiry': 'Call the town registrar about the marriage license',
+    'Apply for the marriage license': 'Apply for the marriage license', 'Order copies of the marriage certificate': 'Order certified copies of the marriage certificate' };
+  function newTasks(tasks) {
+    var had = 0;
+    function line(title) { var f = null; Object.keys(CHECKLIST).forEach(function (m) { CHECKLIST[m].forEach(function (t) { if ([].concat(t)[0].indexOf(title) === 0) f = { month: m, title: [].concat(t)[0], notes: [].concat(t)[1] || '' }; }); }); return f; }
+    tasks.forEach(function (t) {
+      if (t.done || t.due || t.notes || !Object.prototype.hasOwnProperty.call(OLD_TASKS, t.title)) return;
+      var f = line(OLD_TASKS[t.title]); t.title = f.title; t.notes = f.notes; had++;
+    });
+    if (had === 4) ['Ask two people to sign', 'Collect the marriage license', 'If you are changing your name'].forEach(function (k) { var f = line(k); tasks.push({ id: uid(), month: f.month, title: f.title, due: null, done: false, notes: f.notes }); });
   }
 
   function normalize(raw) {
@@ -190,6 +206,7 @@
       s.guests.forEach(function (g) { if (!g.householdId) g.householdId = lost.id; });
     }
     s.tasks = rows('tasks', function (x) { return { month: month(x.month) || (date(x.due) || '2027-08').slice(0, 7), title: str(x.title, 500) || 'Untitled', due: date(x.due), done: bool(x.done), notes: str(x.notes) }; });
+    if (!(raw.version >= 4)) newTasks(s.tasks);
     s.events = rows('events', function (x) { return { time: time(x.time), title: str(x.title, 300) || 'Untitled', where: str(x.where, 300), who: str(x.who, 300), notes: str(x.notes) }; });
 
     s.appointments = rows('appointments', function (x) { return { title: str(x.title, 300) || 'Untitled', date: date(x.date), time: time(x.time), where: str(x.where, 500), vendorId: ref(s.vendors, x.vendorId), notes: str(x.notes) }; }).filter(function (a) { return a.date; });

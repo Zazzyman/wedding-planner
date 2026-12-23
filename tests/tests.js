@@ -408,6 +408,26 @@
   var odd = St.normalize({ tips: 'x', honeymoon: 7, shared: [{ total: 1000, shares: [{ friendId: 'q', amount: 5 }] }], friends: [{ id: 'q' }], repayments: [{ friendId: 'gone', amount: 700 }], weather: { place: { lat: 'a' } }, colors: [{ hex: 'red;}' }] });
   is('Damaged data is cleaned, and a repayment with no name is kept', m(C.sharedTotals(odd).repaid) + ' ' + odd.colors[0].hex + ' ' + odd.weather.place, '$7.00 #888888 null');
 
+  group('The New Jersey marriage license');
+  function lic(d) { var x = C.licenseDates(d); return [x.firstIssue, x.from, x.to, x.last].join(' '); }
+  // Saturday 14 August: 30 days back is 15 July. 28 back is Saturday 17 July, so Monday 19. 14 back is Saturday 31 July, so Friday 30. Friday 13 less 3 days is Tuesday 10.
+  is('Wedding on Saturday, August 14, 2027', lic('2027-08-14'), '2027-07-15 2027-07-19 2027-07-30 2027-08-10');
+  // Sunday 29: Friday 27 is the last weekday, less 3 is Tuesday 24.
+  is('Wedding on a Sunday', lic('2027-08-29'), '2027-07-30 2027-08-02 2027-08-13 2027-08-24');
+  // Wednesday 18: Tuesday 17 less 3 is Saturday 14, so back to Friday 13.
+  is('Wedding midweek, when three days back is a weekend', lic('2027-08-18'), '2027-07-19 2027-07-21 2027-08-04 2027-08-13');
+  is('A license issued on the first date is on its 30th day at the wedding, never past it', C.daysBetween(C.licenseDates('2027-08-14').firstIssue, '2027-08-14'), 30);
+  var every = true; for (var dd = 0; dd < 400; dd++) { var w = C.addDays('2027-01-01', dd), q = C.licenseDates(w); if (!(q.firstIssue <= q.from && q.from <= q.to && q.to <= q.last && C.daysBetween(q.last, w) >= 4 && C.daysBetween(q.from, w) <= 28)) every = false; }
+  is('On 400 dates in a row, the suggested dates never lead to an expired license or miss the wait', every, true);
+  function titles(s) { return s.tasks.map(function (t) { return t.title; }).join('|'); }
+  var fresh = St.blank(), lines = fresh.tasks.filter(function (t) { return t.notes; }).length;
+  is('A new checklist has the license lines with notes', lines + ' ' + /Call the town registrar/.test(titles(fresh)) + ' ' + /where you are marrying/.test(titles(fresh)), '6 true false');
+  function oldPlan() { return { version: 3, tasks: [{ id: 'a', month: '2027-03', title: 'Book the officiant' }, { id: 'b', month: '2027-06', title: 'Look up marriage license rules where you are marrying, including any waiting period and expiry' }, { id: 'c', month: '2027-07', title: 'Apply for the marriage license' }, { id: 'd', month: '2027-09', title: 'Order copies of the marriage certificate' }, { id: 'e', month: '2027-09', title: 'Send thank-you notes' }] }; }
+  var up = St.normalize(oldPlan());
+  is('An older untouched plan gets the new lines once', up.tasks.length + ' ' + St.normalize(JSON.parse(JSON.stringify(up))).tasks.length, '8 8');
+  var mine = oldPlan(); mine.tasks[2].notes = 'My note'; mine.tasks[3].done = true; mine = St.normalize(mine);
+  is('Lines someone has written on or ticked are left alone', mine.tasks[2].notes + ' ' + mine.tasks[3].title + ' ' + mine.tasks.length, 'My note Order copies of the marriage certificate 5');
+
   /* ---------- report ---------- */
   var bad2 = results.filter(function (r) { return !r.ok; }).length, out = document.getElementById('out'), now = '', table;
   document.getElementById('sum').textContent = bad2 ? bad2 + ' of ' + results.length + ' tests failed.' : 'All ' + results.length + ' tests passed.';

@@ -71,6 +71,7 @@
 
   /* ================= Lists ================= */
 
+  App.addList = add;
   App.views.lists = function (id) {
     var S = App.S, l = id && Calc.find(S.lists, id);
     if (l) return listView(l);
