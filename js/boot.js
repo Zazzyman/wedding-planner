@@ -19,6 +19,7 @@
     if (e.key === Store.KEY) { App.S = Store.load().state; App.render(); root.Photos.load().then(App.render, function () { /* no photos here */ }); }
   });
   App.render();
+  root.Scenes.start(App.plan(), App.route().page === 'note');
   root.Photos.load().then(function () {
     var old = Store.beforeRestore();
     App.render();

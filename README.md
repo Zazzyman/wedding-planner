@@ -19,6 +19,13 @@ For the money, there is a spending limit, a month-by-month view of what is paid 
 - **It cannot send reminders.** The calendar page saves a calendar file for the phone's own calendar instead. That file is a copy and does not update by itself.
 - **There is a page for a gift note** at `#/gift`, not listed in the menus. It puts a short message inside a link, after the `#`, which browsers do not send to the website. Anyone who has the link can read it.
 
+## The look
+
+- There are six color themes in Settings. Two are dark.
+- A short opening plays when the planner is opened, and the countdown fills the screen when the date is set and as the day gets close. Tap anywhere to skip. Settings, then Opening, turns them off, and they never play on a phone set to Reduce Motion.
+- The drawings and scenes are in `js/scenes.js` and `css/scenes.css`. They never read or change anything in the plan, and the planner is already drawn underneath them.
+- Whether the opening is on is remembered on the device and is not part of a backup.
+
 ## How the budget works
 
 - Amounts are whole cents, never floating-point numbers.

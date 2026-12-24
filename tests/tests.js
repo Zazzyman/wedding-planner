@@ -428,6 +428,12 @@
   var mine = oldPlan(); mine.tasks[2].notes = 'My note'; mine.tasks[3].done = true; mine = St.normalize(mine);
   is('Lines someone has written on or ticked are left alone', mine.tasks[2].notes + ' ' + mine.tasks[3].title + ' ' + mine.tasks.length, 'My note Order copies of the marriage certificate 5');
 
+  is('Every color theme is kept in a backup, and an unknown one falls back to the first', ['eucalyptus', 'harbor', 'plum', 'pearl', 'evening', 'midnight', 'other'].map(function (t) { return St.normalize({ settings: { theme: t } }).settings.theme; }).join(' '), 'eucalyptus harbor plum pearl evening midnight eucalyptus');
+  function sorted(x) { return Array.isArray(x) ? x.map(sorted) : x && typeof x === 'object' ? Object.keys(x).sort().map(function (k) { return [k, sorted(x[k])]; }) : x; }
+  function same(x) { return JSON.stringify(sorted(x)); }
+  var kept = St.normalize(oldPlan());
+  is('Opening a saved plan again changes no value in it', same(St.normalize(JSON.parse(JSON.stringify(kept)))) === same(kept), true);
+
   /* ---------- report ---------- */
   var bad2 = results.filter(function (r) { return !r.ok; }).length, out = document.getElementById('out'), now = '', table;
   document.getElementById('sum').textContent = bad2 ? bad2 + ' of ' + results.length + ' tests failed.' : 'All ' + results.length + ' tests passed.';

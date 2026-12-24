@@ -59,6 +59,13 @@
     p.setAttribute('d', PATHS[name]); s.appendChild(p); return s;
   }
 
+  // The same as h(), for drawings.
+  function svg(tag, props) {
+    var el = doc.createElementNS('http://www.w3.org/2000/svg', tag);
+    Object.keys(props || {}).forEach(function (k) { if (props[k] !== null && props[k] !== undefined) el.setAttribute(k, props[k]); });
+    return add(el, Array.prototype.slice.call(arguments, 2));
+  }
+
   function btn(label, onclick, cls, key) { return h('button', { type: 'button', class: 'btn' + (cls ? ' ' + cls : ''), onclick: onclick, key: key }, label); }
 
   /* ---------- messages ---------- */
@@ -74,15 +81,27 @@
   // Sheets sit in the browser's top layer, so a message has to live inside the one on top to be seen.
   function place() { var open = doc.querySelectorAll('dialog[open]'); (open.length ? open[open.length - 1] : doc.body).appendChild(toastEl); }
   // A form that saves and closes hands its message on, so “Saved”, Undo and any warning are not lost with it.
-  function closed(d) { if (toastEl && d.contains(toastEl)) place(); d.remove(); }
-  function hideToast() { if (toastEl) { toastEl.remove(); toastEl = null; } }
+  function closed(d) { if (toastEl && d.contains(toastEl)) place(); leave(d); d.remove(); }
+  function hideToast() { if (!toastEl) return; var t = toastEl; toastEl = null; t.classList.add('going'); t.inert = true; t.removeAttribute('role'); setTimeout(function () { t.remove(); }, 180); }
+  // The sheet itself is gone at once. Only a picture of it slides away, so nothing has to wait for the movement.
+  function leave(d) {
+    if (root.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    var ghost = h('div', { class: 'ghost ' + d.className, 'aria-hidden': 'true' }), top = d.scrollTop;
+    while (d.firstChild) ghost.appendChild(d.firstChild);
+    ghost.querySelectorAll('[data-key],[id]').forEach(function (e) { e.removeAttribute('data-key'); e.removeAttribute('id'); });
+    if (d.style.transform) ghost.style.setProperty('--from', d.style.transform);
+    ghost.inert = true; doc.body.appendChild(ghost); ghost.scrollTop = top;
+    setTimeout(function () { ghost.remove(); }, 260);
+  }
 
   /* ---------- sheets ---------- */
   var live = []; // open sheets that redraw when the data changes
 
   function sheet(title, build, onclose) {
     var body = h('div', { class: 'sheet-body' }), head = h('h2', { id: 'sheet-' + Date.now() + live.length });
-    var d = h('dialog', { 'aria-labelledby': head.id }, h('div', { class: 'sheet-head' }, head, btn('Close', function () { d.close(); }, 'quiet')), body);
+    var bar = h('div', { class: 'sheet-head' }, head, btn('Close', function () { d.close(); }, 'quiet'));
+    var d = h('dialog', { class: 'pull', 'aria-labelledby': head.id }, bar, body);
+    pullDown(d, bar);
     var entry = { draw: function () {
       var top = d.scrollTop, content = build(api);
       if (!content) { d.close(); return; }
@@ -93,6 +112,14 @@
     d.addEventListener('close', function () { live = live.filter(function (x) { return x !== entry; }); closed(d); if (onclose) onclose(); refocus(); });
     doc.body.appendChild(d); live.push(entry); remember(); d.showModal(); entry.draw();
     return api;
+  }
+  // On a phone, a sheet can be pulled down by its top edge to close it. Forms cannot, so typing is never lost to a slip.
+  function pullDown(d, bar) {
+    var from = null, by = 0;
+    bar.addEventListener('pointerdown', function (e) { if (e.pointerType === 'mouse' || e.target.closest('button')) return; from = e.clientY; by = 0; bar.setPointerCapture(e.pointerId); });
+    bar.addEventListener('pointermove', function (e) { if (from === null) return; by = Math.max(0, e.clientY - from); d.classList.add('pulling'); d.style.transform = by ? 'translateY(' + by + 'px)' : ''; });
+    function end(e) { if (from === null) return; from = null; d.classList.remove('pulling'); if (e.type === 'pointerup' && by > 90) d.close(); else d.style.transform = ''; }
+    bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end);
   }
   function redrawSheets() { live.slice().forEach(function (x) { x.draw(); }); }
 
@@ -107,7 +134,7 @@
   }
 
   function ask(o) {
-    var d = h('dialog', { 'aria-label': o.title },
+    var d = h('dialog', { class: 'ask', 'aria-label': o.title },
       h('div', { class: 'sheet-body stack' }, h('h2', null, o.title), (Array.isArray(o.body) ? o.body : [o.body]).map(function (t) { return typeof t === 'string' ? h('p', null, t) : t; })),
       h('div', { class: 'sheet-foot' }, btn(o.no || 'Cancel', function () { d.close(); }), btn(o.yes, function () { d.close(); o.run(); }, o.danger ? 'danger' : 'primary')));
     d.addEventListener('close', function () { closed(d); refocus(); });
@@ -247,5 +274,5 @@
     }
   }
 
-  root.UI = { h: h, add: add, icon: icon, btn: btn, toast: toast, hideToast: hideToast, sheet: sheet, redrawSheets: redrawSheets, ask: ask, form: form, saveFile: saveFile, isTouch: isTouch };
+  root.UI = { h: h, add: add, svg: svg, icon: icon, btn: btn, toast: toast, hideToast: hideToast, sheet: sheet, redrawSheets: redrawSheets, ask: ask, form: form, saveFile: saveFile, isTouch: isTouch };
 })(window);

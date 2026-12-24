@@ -32,9 +32,7 @@
         lim.amount === null ? null : [lim.left < 0 ? 'Planned past your limit' : 'Room under your limit', money(lim.left), '', lim.left < 0 ? 'over' : ''],
         ['Expected cost', money(t.expected), 'gap'],
         [t.difference < 0 ? 'Over budget' : 'Left in the budget', money(t.difference), '', t.difference < 0 ? 'over' : ''],
-        ['Paid so far', money(t.paid), 'gap'],
-        [t.owed < 0 ? 'Paid more than expected cost' : 'Still owed', money(t.owed), '', t.owed < 0 ? 'over' : '']
-      ]),
+      ]), App.moneyBar(t),
       ct.overrun > 0 ? h('p', { class: 'small' }, 'Items are ' + money(ct.overrun) + ' over plan in total. ' +
         (ct.overrun <= ct.amount ? 'The contingency covers it, with ' + money(ct.left) + ' left.' : ct.amount ? 'That uses all of the contingency and goes ' + money(ct.overrun - ct.amount) + ' past it.' : 'There is no contingency set to cover it.')) : null);
   }
@@ -87,8 +85,8 @@
     var shown = Object.assign({}, t, { quoted: t.quotedItems ? t.quoted : null, actual: t.actualItems ? t.actual : null });
     return h('section', { class: 'block cat' },
       h('button', { type: 'button', class: 'row', 'aria-expanded': open ? 'true' : 'false', 'data-key': 'cat-' + id, onclick: function () { App.ui.open[id] = !open; App.render(); } },
-        UI.icon('chevron', 'chev'), h('span', { class: 'main' }, h('b', null, c.category.name), h('span', null, App.plural(t.items, 'item'))),
-        h('span', { class: 'end num' }, money(t.expected), h('span', { class: t.difference < 0 ? 'over' : '' }, t.difference === 0 ? (t.expected ? 'on plan' : 'no cost yet') : money(t.difference) + (t.difference < 0 ? ' over' : ' under')))),
+        root.Scenes.meter(t.paid, t.expected, null), h('span', { class: 'main' }, h('b', null, c.category.name), h('span', null, App.plural(t.items, 'item') + (t.expected > 0 ? ' · ' + (t.paid >= t.expected ? 'paid' : Math.max(0, Math.floor(t.paid / t.expected * 100)) + '% paid') : ''))),
+        h('span', { class: 'end num' }, money(t.expected), h('span', { class: t.difference < 0 ? 'over' : '' }, t.difference === 0 ? (t.expected ? 'on plan' : 'no cost yet') : money(t.difference) + (t.difference < 0 ? ' over' : ' under'))), UI.icon('chevron', 'chev')),
       open ? h('div', { class: 'inside' }, figures(shown, true),
         h('ul', { class: 'rows' }, c.rows.map(function (r) { return h('li', null, itemRow(r)); })),
         btn('Add item to ' + c.category.name, function () { App.itemForm(null, id); }, 'quiet', 'add-' + id)) : null);

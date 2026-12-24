@@ -105,7 +105,7 @@
   }
 
   function rsvpSelect(g) {
-    var s = h('select', { class: 'mini' + (g.rsvp === 'yes' ? ' yes' : ''), 'aria-label': 'RSVP for ' + guestName(g), 'data-key': 'rsvp-' + g.id, onchange: function (e) { var v = e.target.value; App.change(function (S) { Calc.find(S.guests, g.id).rsvp = v; }); } },
+    var s = h('select', { class: 'mini ' + g.rsvp, 'aria-label': 'RSVP for ' + guestName(g), 'data-key': 'rsvp-' + g.id, onchange: function (e) { var v = e.target.value; App.change(function (S) { Calc.find(S.guests, g.id).rsvp = v; }); } },
       Object.keys(RSVP).map(function (k) { return h('option', { value: k }, RSVP[k]); }));
     s.value = g.rsvp;
     return s;
@@ -346,7 +346,7 @@
         h('p', { class: 'muted' }, !S.guests.length ? 'Add guests first, then seat them here.' : (coming.length - loose.length) + ' of ' + coming.length + ' guests seated. Tap guests to select them, then move them together. Declined guests are left out.'),
         S.tables.map(function (t) {
           var l = coming.filter(function (g) { return g.tableId === t.id; }), over = t.seats !== null && l.length > t.seats;
-          return h('section', { class: 'block' }, h('div', { class: 'block-head' }, h('h2', null, t.name), btn('Edit', function () { tableForm(t); }, 'quiet', 'table-' + t.id)),
+          return h('section', { class: 'block' }, h('div', { class: 'block-head at-table' }, root.Scenes.table(l.length, t.seats), h('h2', null, t.name), btn('Edit', function () { tableForm(t); }, 'quiet', 'table-' + t.id)),
             h('p', null, h('span', { class: 'tag' + (over ? ' late' : '') }, t.seats === null ? App.plural(l.length, 'guest') : l.length + ' of ' + t.seats + ' seats' + (over ? ', ' + (l.length - t.seats) + ' too many' : ''))),
             l.length ? h('div', { class: 'chips seats' }, l.map(chip)) : h('p', { class: 'empty' }, 'Empty.'));
         }),

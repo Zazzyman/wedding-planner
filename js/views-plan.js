@@ -1,7 +1,7 @@
 /* views-plan.js — Home, Checklist, Day-of timeline, More and Settings. */
 (function (root) {
   'use strict';
-  var Calc = root.Calc, Store = root.Store, UI = root.UI, App = root.App, h = UI.h, btn = UI.btn, money = App.money, doc = root.document;
+  var Calc = root.Calc, Store = root.Store, UI = root.UI, App = root.App, h = UI.h, btn = UI.btn, money = App.money, doc = root.document, Scenes = root.Scenes;
 
   /* ================= Home ================= */
 
@@ -9,34 +9,49 @@
     var S = App.S, today = App.today(), wd = S.settings.weddingDate, b = Calc.budget(S), t = b.total;
     var inSafari = App.isIOS && !App.installed;
     // Nothing entered yet in Safari: say one thing only, because anything typed here would be left behind.
-    if (inSafari && !S.updatedAt && !App.ui.look) return { title: 'Home', body: [h('section', { class: 'count' }, h('p', { class: 'big words display' }, 'August 2027'), h('p', { class: 'unit muted' }, 'A quiet place to plan it.')), problems(), installNotice(), h('div', { class: 'actions center' }, btn('Look around first', function () { App.ui.look = true; App.render(); }, 'quiet', 'look'))] };
+    if (inSafari && !S.updatedAt && !App.ui.look) return { title: 'Home', body: [h('section', { class: 'count hero' }, Scenes.rings('art'), h('p', { class: 'big words display' }, 'August 2027'), h('p', { class: 'unit' }, 'A quiet place to plan it.')), problems(), installNotice(), h('div', { class: 'actions center' }, btn('Look around first', function () { App.ui.look = true; App.render(); }, 'quiet', 'look'))] };
     // On the day itself only the plan, the phone numbers and anything still to pay belong here. The rest can wait.
     if (App.isTheDay()) {
       var pay = Calc.nextDue(S, today).filter(function (x) { return x.type === 'payment' && x.days <= 1; });
       return { title: 'Home', body: [countdown(wd, today), problems(), inSafari ? installNotice() : null, theDay(), App.weatherNotice(today), pay.length ? h('section', { class: 'block' }, h('h2', null, 'Still to pay'), dueRows(pay.slice(0, 5))) : null] };
     }
     return { title: 'Home', body: [
-      countdown(wd, today), problems(), inSafari ? installNotice() : [guide(today), welcome()], backupReminder(), App.weatherNotice(today), afterwards(today),
+      countdown(wd, today), problems(), inSafari ? installNotice() : [guide(today), welcome()], backupReminder(), App.weatherNotice(today), afterwards(today), progress(),
       h('section', { class: 'block' }, h('div', { class: 'block-head' }, h('h2', null, 'Next three things due'), h('a', { href: '#/calendar' }, 'Calendar')), nextThree(today)),
       h('section', { class: 'block' }, h('div', { class: 'block-head' }, h('h2', null, 'Budget at a glance'), h('a', { href: '#/budget' }, 'Open budget')),
-        S.items.length ? [bar(b), App.ledger([
+        S.items.length ? [App.ledger([
           ['Total budget', money(t.planned)], ['Expected cost', money(t.expected)],
           [t.difference < 0 ? 'Over budget' : 'Left in the budget', money(t.difference), 'total', t.difference < 0 ? 'over' : ''],
-          ['Paid so far', money(t.paid), 'gap'], [t.owed < 0 ? 'Paid more than expected cost' : 'Still owed', money(t.owed), '', t.owed < 0 ? 'over' : ''],
-          b.limit.amount === null ? null : [b.limit.left < 0 ? 'Planned past your limit' : 'Room under your limit', money(b.limit.left), 'gap', b.limit.left < 0 ? 'over' : '']]),
+          b.limit.amount === null ? null : [b.limit.left < 0 ? 'Planned past your limit' : 'Room under your limit', money(b.limit.left), 'gap', b.limit.left < 0 ? 'over' : '']]), App.moneyBar(t),
           b.contingency.amount || b.limit.amount !== null ? h('p', { class: 'muted small' }, [b.contingency.amount ? 'Total budget includes ' + money(b.contingency.amount) + ' of contingency.' : '', b.limit.amount !== null ? 'Your limit is ' + money(b.limit.amount) + '.' : ''].filter(Boolean).join(' ')) : null] : h('p', { class: 'empty' }, 'Nothing in the budget yet. Add a first item to see totals here.'))
     ] };
   };
 
   function countdown(wd, today) {
     var S = App.S, names = S.settings.names ? h('p', { class: 'names' }, S.settings.names) : null;
-    if (!wd) return h('section', { class: 'count' }, names, h('p', { class: 'big words display' }, 'August 2027'), h('p', { class: 'unit muted' }, 'Choose the exact day to start the countdown.'), btn('Set the date', dateForm, 'primary', 'set-date'));
-    var d = Calc.daysBetween(today, wd);
-    return h('section', { class: 'count' }, names,
-      d === 0 ? h('p', { class: 'big words display' }, 'Today') : h('p', { class: 'big display' }, String(Math.abs(d))),
-      h('p', { class: 'unit' }, d === 0 ? 'is the day' : (Math.abs(d) === 1 ? 'day' : 'days') + (d > 0 ? ' to go' : ' since the wedding')),
-      h('p', { class: 'muted' }, App.longDate(wd)), btn('Change date', dateForm, 'quiet', 'set-date'));
+    if (!wd) return h('section', { class: 'count hero' }, Scenes.rings('art'), names, h('p', { class: 'big words display' }, 'August 2027'), h('p', { class: 'unit' }, 'Choose the exact day to start the countdown.'), btn('Set the date', dateForm, 'light', 'set-date'));
+    var d = Calc.daysBetween(today, wd), n = String(Math.abs(d));
+    return h('section', { class: 'count hero' }, Scenes.rings('art'), names,
+      h('div', { class: 'tally' }, d === 0 ? h('p', { class: 'big words display' }, 'Today') : h('p', { class: 'big' }, h('span', { class: 'sr' }, n), Scenes.wire(n)),
+        h('p', { class: 'unit' }, d === 0 ? 'is the day' : [(Math.abs(d) === 1 ? 'day' : 'days') + ' ', h('span', null, d > 0 ? 'to go' : 'since the wedding')])),
+      h('div', { class: 'when' }, h('p', null, App.longDate(wd)), btn('Change date', dateForm, 'glass', 'set-date')));
   }
+  // What the cutscenes need to know, and nothing more.
+  App.plan = function () {
+    var s = App.S.settings, wd = s.weddingDate;
+    return { days: wd ? Calc.daysBetween(App.today(), wd) : null, iso: wd, date: wd ? App.longDate(wd) : '', names: s.names, month: wd ? App.month(wd.slice(0, 7)) : 'August 2027' };
+  };
+
+  // Three rings that fill up on their own as things get done.
+  function progress() {
+    var S = App.S, c = Calc.guestCounts(S), done = S.tasks.filter(function (t) { return t.done; }).length, booked = S.vendors.filter(function (v) { return v.status === 'booked' || v.status === 'done'; }).length;
+    function one(page, name, n, total, some, none) { return h('li', null, h('a', { href: '#/' + page }, Scenes.meter(n, total, n), h('b', null, name), h('span', null, total ? some : none))); }
+    return h('section', { class: 'block' }, h('h2', { class: 'sr' }, 'Progress'), h('ul', { class: 'progress' },
+      one('checklist', 'Checklist', done, S.tasks.length, 'of ' + S.tasks.length + ' done', 'no tasks'),
+      one('guests', 'Replies', c.yes + c.no, c.invited, 'of ' + c.invited + ' in', 'no guests yet'),
+      one('vendors', 'Vendors', booked, S.vendors.length, 'of ' + S.vendors.length + ' booked', 'none yet')));
+  }
+
   /* ---------- the first few steps ---------- */
 
   function guide() {
@@ -96,15 +111,13 @@
     UI.form({
       title: 'Your wedding', fields: [{ key: 'weddingDate', label: 'Wedding date', type: 'date', value: s.weddingDate }, { key: 'names', label: 'Your names (optional)', value: s.names, caps: 'words', help: 'Shown on Home and on the day-of timeline.' }],
       check: function (v) { return v.weddingDate ? {} : { weddingDate: 'Choose a date.' }; },
-      onSubmit: function (v) { App.change(function (S) { if (S.settings.weddingDate !== v.weddingDate) App.dateMoved(S); S.settings.weddingDate = v.weddingDate; S.settings.names = v.names; }, 'Date saved'); },
+      onSubmit: function (v) {
+        var moved = App.S.settings.weddingDate !== v.weddingDate;
+        App.change(function (S) { if (S.settings.weddingDate !== v.weddingDate) App.dateMoved(S); S.settings.weddingDate = v.weddingDate; S.settings.names = v.names; }, 'Date saved');
+        if (moved && App.S.settings.weddingDate) setTimeout(function () { Scenes.dated(App.plan()); }, 0);
+      },
       remove: s.weddingDate ? { label: 'Clear date', run: function (close) { close(); App.change(function (S) { S.settings.weddingDate = null; App.dateMoved(S); }, 'Date cleared', true); } } : null
     });
-  }
-
-  function bar(b) {
-    var t = b.total, scale = Math.max(t.planned, t.expected, t.paid, 1), paid = h('i', { class: 'paid' }), owed = h('i', { class: 'owed' });
-    paid.style.width = Math.max(0, t.paid / scale * 100) + '%'; owed.style.width = Math.max(0, t.owed / scale * 100) + '%';
-    return h('div', { class: 'bar', role: 'img', 'aria-label': 'Paid ' + money(t.paid) + ' and still owed ' + money(t.owed) + ' of a total budget of ' + money(t.planned) }, paid, owed);
   }
 
   function nextThree(today) {
@@ -130,7 +143,7 @@
   }
 
   function installNotice() {
-    return h('div', { class: 'notice' }, h('h2', null, 'First, put it on your Home Screen'),
+    return h('div', { class: 'notice steps' }, h('h2', null, 'First, put it on your Home Screen'),
       h('p', null, 'That gives you your own planner app, which opens full screen and works with no signal.'), installSteps(),
       h('p', { class: 'small' }, h('b', null, 'Please do this before you enter anything.'), ' The Home Screen app and Safari keep separate plans, and Safari can erase its copy after about a week without a visit.'),
       App.S.changesSinceBackup ? h('p', { class: 'small' }, 'Already entered things here? Make a backup in Settings, then restore it in the Home Screen app.') : null);
@@ -172,7 +185,7 @@
     return {
       title: 'Checklist', action: btn('Add task', function () { taskForm(null, nowMonth); }, 'primary', 'add-task'),
       body: [
-        h('p', { class: 'muted' }, done + ' of ' + S.tasks.length + ' done. This is a suggested plan. Change anything, or move it to another month.'),
+        h('section', { class: 'block lead' }, Scenes.meter(done, S.tasks.length, done), h('p', null, h('b', null, done + ' of ' + S.tasks.length + ' done'), ' This is a suggested plan. Change anything, or move it to another month.')),
         done ? h('div', { class: 'filters' }, h('button', { type: 'button', class: 'chip', 'aria-pressed': hide ? 'true' : 'false', 'data-key': 'hide-done', onclick: function () { S.settings.hideDone = !hide; App.store(); App.render(); } }, 'Hide finished')) : null,
         months.map(function (m) {
           var list = S.tasks.filter(function (t) { return t.month === m; }), left = list.filter(function (t) { return !t.done; }).length;
@@ -180,7 +193,7 @@
           var late = left > 0 && m < nowMonth;
           if (hide && !left) return null;
           return h('section', { class: 'block cat' }, h('button', { type: 'button', class: 'row', 'aria-expanded': open ? 'true' : 'false', 'data-key': 'm-' + m, onclick: function () { App.ui.months[m] = !open; App.render(); } },
-            UI.icon('chevron', 'chev'), h('span', { class: 'main' }, h('b', { class: 'display' }, App.month(m)), h('span', { class: late ? 'over' : '' }, left ? left + ' left' + (late ? ', overdue' : '') : 'All done')), h('span', { class: 'end num' }, (list.length - left) + ' of ' + list.length)),
+            Scenes.meter(list.length - left, list.length, null), h('span', { class: 'main' }, h('b', { class: 'display' }, App.month(m)), h('span', { class: late ? 'over' : '' }, left ? left + ' left' + (late ? ', overdue' : '') : 'All done')), h('span', { class: 'end num' }, (list.length - left) + ' of ' + list.length), UI.icon('chevron', 'chev')),
             open ? h('div', { class: 'inside' }, h('ul', { class: 'rows' }, list.filter(function (t) { return !hide || !t.done; }).map(taskRow)), btn('Add to ' + App.month(m), function () { taskForm(null, m); }, 'quiet', 'at-' + m)) : null);
         })
       ]
@@ -286,10 +299,15 @@
     })) };
   };
 
-  var THEMES = [['eucalyptus', 'Eucalyptus'], ['harbor', 'Harbor'], ['plum', 'Plum'], ['evening', 'Evening']];
+  var THEMES = [['eucalyptus', 'Eucalyptus'], ['harbor', 'Harbor'], ['plum', 'Plum'], ['pearl', 'Pearl'], ['evening', 'Evening'], ['midnight', 'Midnight']];
 
   function themeButton(t, key, cls) {
-    return h('button', { type: 'button', class: cls, role: 'radio', 'aria-checked': App.S.settings.theme === t[0] ? 'true' : 'false', 'data-theme': t[0], 'data-key': key + t[0], onclick: function () { App.S.settings.theme = t[0]; App.store(); App.render(); } }, h('i', null), t[1]);
+    return h('button', { type: 'button', class: cls, role: 'radio', 'aria-checked': App.S.settings.theme === t[0] ? 'true' : 'false', 'data-theme': t[0], 'data-key': key + t[0], onclick: function () { App.S.settings.theme = t[0]; App.store(); App.render(); } }, h('i', null, Scenes.rings()), h('span', null, t[1]));
+  }
+  function openingBlock() {
+    return h('section', { class: 'block' }, h('h2', null, 'Opening'), h('label', { class: 'check' }, h('input', { type: 'checkbox', class: 'switch', checked: Scenes.on(), 'data-key': 'opening', onchange: function (e) { Scenes.set(e.target.checked); } }), h('span', null, 'Play the opening when the planner starts')),
+      h('p', { class: 'muted small' }, 'It lasts about a second. The full one plays the first time, and as the day gets close the countdown takes a turn. Tap the screen to skip any of them.'),
+      h('div', { class: 'actions' }, btn('Play it now', function () { if (!Scenes.play(App.plan())) UI.toast('This phone is set to reduce motion, so the opening is off.'); }, '', 'play-opening')));
   }
 
   App.views.settings = function () {
@@ -306,7 +324,7 @@
         h('p', null, 'Nothing, unless you ask for it. Weather is the only page that goes online, and only when you tap a button there. It sends the town you searched for and the dates to Open-Meteo.com. Like any website, that service can also see your internet address and the web address of this planner. Your names, guests, money, photos and vows are never sent.')),
       h('section', { class: 'block' }, h('h2', null, 'Color theme'), h('div', { class: 'themes', role: 'radiogroup', 'aria-label': 'Color theme' }, THEMES.map(function (t) {
         return themeButton(t, 'th-', 'theme');
-      }))),
+      }))), openingBlock(),
       h('section', { class: 'block' }, h('h2', null, 'Details'), h('ul', { class: 'rows' },
         settingRow('Wedding date and names', s.weddingDate ? App.date(s.weddingDate) : 'Not set', dateForm, 'sd'),
         settingRow('Currency', s.currency, currencyForm, 'sc'),
@@ -357,7 +375,7 @@
   }
   function eraseAll() {
     UI.ask({ title: 'Erase the whole plan?', body: 'This deletes everything on this device: ' + counts(App.S) + ', the checklist and everything else you have added. It cannot be undone without a backup file.', yes: 'Erase everything', danger: true, run: function () {
-      var theme = App.S.settings.theme; Store.erase(); root.Photos.clear().catch(function () { /* there was nothing to clear */ }); var fresh = Store.blank(); fresh.settings.theme = theme; App.replace(fresh); root.location.hash = '#/home'; UI.toast('Everything was erased');
+      var theme = App.S.settings.theme; Store.erase(); Scenes.forget(); root.Photos.clear().catch(function () { /* there was nothing to clear */ }); var fresh = Store.blank(); fresh.settings.theme = theme; App.replace(fresh); root.location.hash = '#/home'; UI.toast('Everything was erased');
     } });
   }
 })(window);

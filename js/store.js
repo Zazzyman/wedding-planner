@@ -137,7 +137,7 @@
       app: APP, version: VERSION, updatedAt: stamp(raw.updatedAt), lastBackupAt: stamp(raw.lastBackupAt), changesSinceBackup: count(raw.changesSinceBackup) || 0,
       settings: {
         weddingDate: date(st.weddingDate), names: str(st.names, 200), currency: oneOf(st.currency, ['USD', 'CAD', 'GBP', 'EUR', 'AUD'], 'USD'),
-        theme: oneOf(st.theme, ['eucalyptus', 'harbor', 'plum', 'evening'], 'eucalyptus'), plannedGuests: count(st.plannedGuests),
+        theme: oneOf(st.theme, ['eucalyptus', 'harbor', 'plum', 'pearl', 'evening', 'midnight'], 'eucalyptus'), plannedGuests: count(st.plannedGuests),
         headcountMode: oneOf(st.headcountMode, ['notDeclined', 'confirmed', 'planned'], 'planned'),
         contingency: { mode: ctMode, value: ctValue },
         meals: (Array.isArray(st.meals) ? st.meals : []).map(function (m) { return str(m, 100).trim(); }).filter(function (m, i, a) { return m && a.indexOf(m) === i; }),

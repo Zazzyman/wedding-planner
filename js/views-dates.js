@@ -176,7 +176,7 @@
   App.views.note = function (part) {
     var n = unpack(part);
     if (!n) return { title: 'A note for you', body: h('div', { class: 'notice' }, h('p', null, 'This link is incomplete, so the note cannot be shown.'), h('div', { class: 'actions' }, h('a', { class: 'btn primary', href: '#/home' }, 'Open the planner'))) };
-    return { title: n.to ? 'For ' + n.to : 'A note for you', body: [h('section', { class: 'block letter' }, h('p', { class: 'pre reading' }, n.note), n.from ? h('p', { class: 'reading from' }, n.from) : null), h('div', { class: 'actions' }, h('a', { class: 'btn primary', href: '#/home', onclick: function (e) { e.preventDefault(); root.location.replace('#/home'); } }, 'Open your wedding planner'))] };
+    return { title: n.to ? 'For ' + n.to : 'A note for you', after: function () { if (App.ui.opened !== part) { App.ui.opened = part; root.Scenes.envelope(n.to, function () { doc.getElementById('main').focus({ preventScroll: true }); }); } }, body: [h('section', { class: 'block letter' }, h('p', { class: 'pre reading' }, n.note), n.from ? h('p', { class: 'reading from' }, n.from) : null), h('div', { class: 'actions' }, h('a', { class: 'btn primary', href: '#/home', onclick: function (e) { e.preventDefault(); root.Scenes.start(App.plan()); root.location.replace('#/home'); } }, 'Open your wedding planner'))] };
   };
   // Not listed in the menus, so she does not come across it. Reached by adding #/gift to the address.
   App.views.gift = function () {

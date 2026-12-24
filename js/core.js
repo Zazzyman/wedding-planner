@@ -90,29 +90,60 @@
   }
   App.route = route;
 
-  var last = null, main = doc.getElementById('main'), nav = doc.getElementById('nav');
+  var last = null, main = doc.getElementById('main'), nav = doc.getElementById('nav'), slider = h('i', { class: 'slider', 'aria-hidden': 'true' });
+
+  // The tab bar is built once, so the marker can glide from one tab to the next.
+  UI.add(nav, [slider].concat(NAV.map(function (n) { return h('a', { href: '#/' + n[0], class: n[3] || '' }, UI.icon(n[2]), h('span', null, n[1])); })));
+  function showTab(page, current) {
+    Array.prototype.forEach.call(nav.querySelectorAll('a'), function (a) {
+      var n = a.getAttribute('href').slice(2);
+      if (n === page || n === current) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    slide();
+  }
+  function slide() {
+    var a = Array.prototype.filter.call(nav.querySelectorAll('a[aria-current]'), function (x) { return x.offsetWidth; })[0];
+    if (a) { slider.style.width = a.offsetWidth + 'px'; slider.style.transform = 'translateX(' + a.offsetLeft + 'px)'; }
+  }
+  root.addEventListener('resize', slide);
+  // Once the large title has scrolled away, the bar at the top takes over its name.
+  function stick() { var bar = main.querySelector('.topbar'); if (bar) bar.classList.toggle('stuck', root.scrollY > 34); }
+  root.addEventListener('scroll', stick, { passive: true });
+
+  // Which way a new page comes in: deeper from the right, back from the left, and side by side with a simple rise.
+  function direction(from, to) {
+    if (from === null) return 'rise';
+    var a = from.split('/')[0], b = to.split('/')[0];
+    return a === 'more' && UNDER_MORE.indexOf(b) >= 0 ? 'deeper' : b === 'more' && UNDER_MORE.indexOf(a) >= 0 ? 'back' : 'rise';
+  }
   App.render = function () {
     var r = route(), where = r.page + '/' + r.part, same = last === where, y = root.scrollY;
     var key = doc.activeElement && main.contains(doc.activeElement) ? doc.activeElement.dataset.key : null;
     var theme = App.S.settings.theme;
     doc.documentElement.dataset.theme = theme;
     var view = App.views[r.page](r.part);
+    var back = view.back ? h('a', { class: 'back', href: '#/' + view.back[0] }, view.back[1]) : UNDER_MORE.indexOf(r.page) >= 0 ? h('a', { class: 'back narrow', href: '#/more' }, 'More') : null;
+    // A page moves in once, when it is opened. Saving a change redraws it in place.
+    var enter = !same || (root.Scenes && root.Scenes.playing());
+    main.className = enter ? 'enter ' + (same ? 'rise' : direction(last, where)) : '';
+    doc.documentElement.dataset.page = r.page;
     main.replaceChildren();
-    UI.add(main, [h('div', { class: 'head' }, h('div', null, view.back ? h('a', { class: 'back', href: '#/' + view.back[0] }, view.back[1]) : UNDER_MORE.indexOf(r.page) >= 0 ? h('a', { class: 'back narrow', href: '#/more' }, 'More') : null, h('h1', { class: r.page === 'home' ? 'sr' : '' }, view.title)), view.action || null), view.body]);
+    UI.add(main, [r.page === 'home' ? null : h('div', { class: 'topbar' + (back ? '' : ' level') + (view.back ? ' deep' : '') }, back, h('span', { class: 'bar-title', 'aria-hidden': 'true' }, view.title), view.action || null), h('h1', { class: r.page === 'home' ? 'sr' : '' }, view.title), view.body]);
     doc.title = view.title === 'Home' ? 'Wedding planner' : view.title + ' · Wedding planner';
     var current = UNDER_MORE.indexOf(r.page) >= 0 ? 'more' : r.page;
-    nav.replaceChildren();
-    UI.add(nav, NAV.map(function (n) {
-      var on = n[0] === r.page || n[0] === current;
-      return h('a', { href: '#/' + n[0], class: n[3] || '', 'aria-current': on ? 'page' : null }, UI.icon(n[2]), n[1]);
-    }));
+    showTab(r.page, current);
     var bg = root.getComputedStyle(doc.documentElement).getPropertyValue('--bg').trim();
     doc.querySelector('meta[name="theme-color"]').setAttribute('content', bg);
     if (same) root.scrollTo(0, y); else { root.scrollTo(0, 0); if (last !== null) main.focus({ preventScroll: true }); }
+    stick();
     if (same && key) { var el = main.querySelector('[data-key="' + key + '"]'); if (el) el.focus({ preventScroll: true }); }
     last = where;
+    if (App.ui.just) { var t = main.querySelector('[data-key="' + App.ui.just + '"]'); if (t) t.classList.add('just'); App.ui.just = null; }
     UI.redrawSheets();
+    if (view.after) view.after();
   };
+  // Remembers which box was just ticked, so its mark can be drawn in rather than simply appear.
+  main.addEventListener('click', function (e) { var t = e.target.closest('.tick'); App.ui.just = t ? t.dataset.key : null; }, true);
 
   /* ---------- shared pieces ---------- */
   App.seg = function (page, part, list) {
@@ -124,6 +155,13 @@
     return h('dl', { class: 'ledger' }, rows.filter(Boolean).map(function (r) {
       return h('div', { class: r[2] || '' }, h('dt', null, r[0]), h('dd', { class: r[3] || '' }, r[1]));
     }));
+  };
+  // Paid and still owed, drawn to the scale of the plan, with each amount written beside its color.
+  App.moneyBar = function (t) {
+    var scale = Math.max(t.planned, t.expected, t.paid, 1), paid = h('i', { class: 'paid' }), owed = h('i', { class: 'owed' });
+    paid.style.width = Math.max(0, t.paid / scale * 100) + '%'; owed.style.width = Math.max(0, t.owed / scale * 100) + '%';
+    return [h('div', { class: 'bar', role: 'img', 'aria-label': 'Paid ' + App.money(t.paid) + ' and still owed ' + App.money(t.owed) + ' of a total budget of ' + App.money(t.planned) }, t.paid > 0 ? paid : null, t.owed > 0 ? owed : null),
+      h('dl', { class: 'key' }, h('div', null, h('dt', { class: 'paid' }, 'Paid so far'), h('dd', null, App.money(t.paid))), h('div', null, h('dt', { class: 'owed' }, t.owed < 0 ? 'Paid more than expected cost' : 'Still owed'), h('dd', { class: t.owed < 0 ? 'over' : '' }, App.money(t.owed))))];
   };
   App.difference = function (c) { return c === 0 ? 'on plan' : c > 0 ? 'under plan' : 'over plan'; };
   App.fig = function (label, value, note, cls) { return h('div', null, h('dt', null, label), h('dd', { class: cls || '' }, value, note ? h('small', null, note) : null)); };
