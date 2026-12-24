@@ -340,6 +340,12 @@
   var cs = example(); cs.settings.weddingDate = '2027-08-14'; cs.settings.replyBy = '2027-07-10'; cs.tasks = [];
   cs.appointments = [{ id: 'a1', title: 'Tasting', date: '2027-07-15', time: '15:00', where: 'Kitchen', vendorId: null, notes: '' }, { id: 'a2', title: 'Fitting', date: '2027-07-15', time: '09:30', where: '', vendorId: null, notes: '' }];
   is('By date, then time, and paid payments are left out', C.calendar(cs).map(function (x) { return x.date.slice(5) + ' ' + x.type + (x.time ? ' ' + x.time : ''); }).join(', '), '07-10 reply, 07-15 payment, 07-15 appointment 09:30, 07-15 appointment 15:00, 08-14 wedding');
+  // 2027-02 ends on the 28th, 2027-08 is the wedding month, and one of the three tasks for February is done.
+  cs.tasks = [{ id: 't1', month: '2027-02', title: 'One', due: null, done: false, notes: '' }, { id: 't2', month: '2027-02', title: 'Two', due: null, done: false, notes: '' }, { id: 't3', month: '2027-02', title: 'Three', due: null, done: true, notes: '' }, { id: 't4', month: '2027-03', title: 'Four', due: '2027-03-05', done: false, notes: '' }, { id: 't5', month: '2027-08', title: 'Five', due: null, done: false, notes: '' }];
+  is('Checklist tasks with only a month share one line at its end, or on the wedding day', C.calendar(cs).filter(function (x) { return x.type === 'task' || x.type === 'tasks'; }).map(function (x) { return x.date + ' ' + x.title; }).join(', '), '2027-02-28 2 checklist tasks, 2027-03-05 Four, 2027-08-14 1 checklist task');
+  is('Every open task that Home counts is on the calendar too', C.calendar(cs).reduce(function (n, x) { return n + (x.type === 'task' ? 1 : x.type === 'tasks' ? x.ref.length : 0); }, 0), C.nextDue(cs, '2027-01-01').filter(function (x) { return x.type === 'task'; }).length);
+  is('A first visit has checklist dates on the calendar', C.calendar(St.blank()).length > 0, true);
+  cs.tasks = [];
   is('Next due on 7/12: the late replies first, then appointments', C.nextDue(cs, '2027-07-12', 3).map(function (x) { return x.type + ' ' + x.days; }).join(), 'reply -2,appointment 3,appointment 3');
   is('After the wedding nobody is chased for a reply', C.nextDue(cs, '2027-08-20', 3).map(function (x) { return x.type; }).join(), 'payment');
   is('2:30 PM on the day is 870 minutes in', C.dayClock('2027-08-14', '2027-08-14', '14:30'), 870);

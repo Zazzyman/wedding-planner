@@ -6,7 +6,7 @@
   /* ================= Home ================= */
 
   App.views.home = function () {
-    var S = App.S, today = App.today(), wd = S.settings.weddingDate, b = Calc.budget(S), t = b.total;
+    var S = App.S, today = App.today(), wd = S.settings.weddingDate;
     var inSafari = App.isIOS && !App.installed;
     // Nothing entered yet in Safari: say one thing only, because anything typed here would be left behind.
     if (inSafari && !S.updatedAt && !App.ui.look) return { title: 'Home', body: [h('section', { class: 'count hero' }, Scenes.rings('art'), h('p', { class: 'big words display' }, 'August 2027'), h('p', { class: 'unit' }, 'A quiet place to plan it.')), problems(), installNotice(), h('div', { class: 'actions center' }, btn('Look around first', function () { App.ui.look = true; App.render(); }, 'quiet', 'look'))] };
@@ -16,14 +16,10 @@
       return { title: 'Home', body: [countdown(wd, today), problems(), inSafari ? installNotice() : null, theDay(), App.weatherNotice(today), pay.length ? h('section', { class: 'block' }, h('h2', null, 'Still to pay'), dueRows(pay.slice(0, 5))) : null] };
     }
     return { title: 'Home', body: [
-      countdown(wd, today), problems(), inSafari ? installNotice() : [guide(today), welcome()], backupReminder(), App.weatherNotice(today), afterwards(today), progress(),
+      countdown(wd, today), problems(), inSafari ? installNotice() : [guide(), welcome()], backupReminder(), App.weatherNotice(today), afterwards(today), progress(),
       h('section', { class: 'block' }, h('div', { class: 'block-head' }, h('h2', null, 'Next three things due'), h('a', { href: '#/calendar' }, 'Calendar')), nextThree(today)),
-      h('section', { class: 'block' }, h('div', { class: 'block-head' }, h('h2', null, 'Budget at a glance'), h('a', { href: '#/budget' }, 'Open budget')),
-        S.items.length ? [App.ledger([
-          ['Total budget', money(t.planned)], ['Expected cost', money(t.expected)],
-          [t.difference < 0 ? 'Over budget' : 'Left in the budget', money(t.difference), 'total', t.difference < 0 ? 'over' : ''],
-          b.limit.amount === null ? null : [b.limit.left < 0 ? 'Planned past your limit' : 'Room under your limit', money(b.limit.left), 'gap', b.limit.left < 0 ? 'over' : '']]), App.moneyBar(t),
-          b.contingency.amount || b.limit.amount !== null ? h('p', { class: 'muted small' }, [b.contingency.amount ? 'Total budget includes ' + money(b.contingency.amount) + ' of contingency.' : '', b.limit.amount !== null ? 'Your limit is ' + money(b.limit.amount) + '.' : ''].filter(Boolean).join(' ')) : null] : h('p', { class: 'empty' }, 'Nothing in the budget yet. Add a first item to see totals here.'))
+      S.items.length ? h('section', { class: 'block' }, h('div', { class: 'block-head' }, h('h2', null, 'Budget'), h('a', { href: '#/budget' }, 'Open budget')), App.totals(Calc.budget(S))) : null,
+      inSafari ? null : colors()
     ] };
   };
 
@@ -42,9 +38,10 @@
     return { days: wd ? Calc.daysBetween(App.today(), wd) : null, iso: wd, date: wd ? App.longDate(wd) : '', names: s.names, month: wd ? App.month(wd.slice(0, 7)) : 'August 2027' };
   };
 
-  // Three rings that fill up on their own as things get done.
+  // Three rings that fill up on their own as things get done. They wait until there is something to show.
   function progress() {
     var S = App.S, c = Calc.guestCounts(S), done = S.tasks.filter(function (t) { return t.done; }).length, booked = S.vendors.filter(function (v) { return v.status === 'booked' || v.status === 'done'; }).length;
+    if (!done && !c.invited && !S.vendors.length) return null;
     function one(page, name, n, total, some, none) { return h('li', null, h('a', { href: '#/' + page }, Scenes.meter(n, total, n), h('b', null, name), h('span', null, total ? some : none))); }
     return h('section', { class: 'block' }, h('h2', { class: 'sr' }, 'Progress'), h('ul', { class: 'progress' },
       one('checklist', 'Checklist', done, S.tasks.length, 'of ' + S.tasks.length + ' done', 'no tasks'),
@@ -54,22 +51,34 @@
 
   /* ---------- the first few steps ---------- */
 
-  function guide() {
+  // The steps, or nothing once they are done, hidden or the day has come.
+  function firstSteps() {
     var S = App.S, s = S.settings, wd = s.weddingDate;
     var steps = [
       [!!wd, 'Set the date and your names', 'Starts the countdown', dateForm],
       [s.plannedGuests !== null, 'Say how many guests you expect', 'A rough number is fine. It prices anything charged per guest', App.headcountForm],
       [s.limit !== null, 'Set the most you want to spend', 'The budget then shows what is still free', App.limitForm],
       [S.payers.length > 0, 'Add who is contributing', 'Skip this if it is only the two of you', function () { root.location.hash = '#/budget/payers'; }],
-      [!!S.lastBackupAt, 'Make a first backup', 'One file, saved somewhere safe', backup]
+      [!!S.lastBackupAt, 'Make a first backup', S.changesSinceBackup < 10 ? 'One file, saved somewhere safe' : App.plural(S.changesSinceBackup, 'change') + ' would be lost if this device erased its data', backup]
     ];
     if (s.guideDone || (wd && wd <= App.today()) || steps.every(function (x) { return x[0]; })) return null;
+    return steps;
+  }
+  function guide() {
+    var steps = firstSteps();
+    if (!steps) return null;
+    var done = steps.filter(function (x) { return x[0]; }).length;
     return h('section', { class: 'block' }, h('div', { class: 'block-head' }, h('h2', null, 'Start here'), btn('Hide', function () { App.change(function (S) { S.settings.guideDone = true; }, 'Hidden', true); }, 'quiet', 'guide-hide')),
-      h('p', { class: 'muted' }, 'Pick your colors, then do these in any order. Nothing is filled in for you.'),
-      h('div', { class: 'dots', role: 'radiogroup', 'aria-label': 'Color theme' }, THEMES.map(function (t) { return themeButton(t, 'gd-', 'dot'); })),
+      h('p', { class: 'muted' }, done ? done + ' of ' + steps.length + ' done. Still to do:' : 'Do these in any order. Nothing is filled in for you.'),
       h('ul', { class: 'rows' }, steps.map(function (x, i) {
-        return h('li', { class: x[0] ? 'done' : '' }, h('button', { type: 'button', class: 'row', 'data-key': 'g-' + i, onclick: x[3] }, h('span', { class: 'tick', 'aria-checked': x[0] ? 'true' : 'false', 'aria-hidden': 'true' }), h('span', { class: 'main' }, h('b', null, x[1], x[0] ? h('span', { class: 'sr' }, ', done') : null), x[0] ? null : h('span', null, x[2])), x[0] ? null : UI.icon('chevron', 'chev')));
+        return x[0] ? null : h('li', null, h('button', { type: 'button', class: 'row', 'data-key': 'g-' + i, onclick: x[3] }, h('span', { class: 'tick', 'aria-checked': 'false', 'aria-hidden': 'true' }), h('span', { class: 'main' }, h('b', null, x[1]), h('span', null, x[2])), UI.icon('chevron', 'chev')));
       })));
+  }
+
+  // The colors come after the steps, and stay in Settings once the steps are gone.
+  function colors() {
+    return !firstSteps() ? null : h('section', { class: 'block' }, h('h2', null, 'Pick your colors'),
+      h('div', { class: 'dots', role: 'radiogroup', 'aria-label': 'Color theme' }, THEMES.map(function (t) { return themeButton(t, 'gd-', 'dot'); })));
   }
 
   /* ---------- the wedding day, and afterwards ---------- */
@@ -171,6 +180,7 @@
   function backupReminder() {
     var S = App.S, age = backupAge();
     if (S.changesSinceBackup < 10 || (age !== null && age < 14)) return null;
+    if (age === null && firstSteps()) return null; // the steps already ask for it
     return h('div', { class: 'notice' }, h('h2', null, 'Time for a backup'), h('p', null, (age === null ? 'You have not made one yet.' : 'The last one was ' + App.plural(age, 'day') + ' ago.') + ' ' + App.plural(S.changesSinceBackup, 'change') + ' would be lost if this device erased its data.'), h('div', { class: 'actions' }, btn('Back up now', backup, 'primary', 'home-backup')));
   }
 
@@ -185,7 +195,7 @@
     return {
       title: 'Checklist', action: btn('Add task', function () { taskForm(null, nowMonth); }, 'primary', 'add-task'),
       body: [
-        h('section', { class: 'block lead' }, Scenes.meter(done, S.tasks.length, done), h('p', null, h('b', null, done + ' of ' + S.tasks.length + ' done'), ' This is a suggested plan. Change anything, or move it to another month.')),
+        h('section', { class: 'block lead' }, Scenes.meter(done, S.tasks.length, null), h('p', null, h('b', null, done + ' of ' + S.tasks.length + ' done'), ' This is a suggested plan. Change anything, or move it to another month.')),
         done ? h('div', { class: 'filters' }, h('button', { type: 'button', class: 'chip', 'aria-pressed': hide ? 'true' : 'false', 'data-key': 'hide-done', onclick: function () { S.settings.hideDone = !hide; App.store(); App.render(); } }, 'Hide finished')) : null,
         months.map(function (m) {
           var list = S.tasks.filter(function (t) { return t.month === m; }), left = list.filter(function (t) { return !t.done; }).length;
@@ -193,7 +203,7 @@
           var late = left > 0 && m < nowMonth;
           if (hide && !left) return null;
           return h('section', { class: 'block cat' }, h('button', { type: 'button', class: 'row', 'aria-expanded': open ? 'true' : 'false', 'data-key': 'm-' + m, onclick: function () { App.ui.months[m] = !open; App.render(); } },
-            Scenes.meter(list.length - left, list.length, null), h('span', { class: 'main' }, h('b', { class: 'display' }, App.month(m)), h('span', { class: late ? 'over' : '' }, left ? left + ' left' + (late ? ', overdue' : '') : 'All done')), h('span', { class: 'end num' }, (list.length - left) + ' of ' + list.length), UI.icon('chevron', 'chev')),
+            h('span', { class: 'main' }, h('b', { class: 'display' }, App.month(m))), h('span', { class: 'end num ' + (late ? 'over' : 'muted') }, left ? left + (late ? ' overdue' : ' left') : 'All done'), UI.icon('chevron', 'chev')),
             open ? h('div', { class: 'inside' }, h('ul', { class: 'rows' }, list.filter(function (t) { return !hide || !t.done; }).map(taskRow)), btn('Add to ' + App.month(m), function () { taskForm(null, m); }, 'quiet', 'at-' + m)) : null);
         })
       ]
@@ -209,7 +219,7 @@
       h('button', { type: 'button', class: 'main', 'data-key': 't-' + t.id, onclick: function () { taskForm(t); } }, h('b', null, t.title), note ? h('span', { class: late && t.due ? 'over' : '' }, note) : null));
   }
 
-  App.taskForm = taskForm;
+  App.taskForm = taskForm; App.taskRow = taskRow;
   function taskForm(t, month) {
     var x = t || { title: '', month: month, due: null, notes: '' }, list = [], m = App.today().slice(0, 7);
     App.S.tasks.forEach(function (k) { if (list.indexOf(k.month) < 0) list.push(k.month); });
@@ -292,11 +302,14 @@
     };
     var groups = [];
     App.NAV.forEach(function (n) { if (n[4] && groups.indexOf(n[4]) < 0) groups.push(n[4]); });
-    return { title: 'More', body: [h('a', { class: 'search link', href: '#/find' }, UI.icon('find'), 'Find anything')].concat(groups.map(function (g) {
-      return h('section', { class: 'block' }, h('h2', null, g), h('ul', { class: 'rows' }, App.NAV.filter(function (n) { return n[4] === g; }).map(function (n) {
+    function within(g) { return App.NAV.filter(function (n) { return n[4] === g; }); }
+    function rows(g) {
+      return h('ul', { class: 'rows' }, within(g).map(function (n) {
         return h('li', null, h('a', { class: 'row', href: '#/' + n[0] }, UI.icon(n[2]), h('span', { class: 'main' }, h('b', null, n[1]), h('span', null, note[n[0]])), UI.icon('chevron', 'chev')));
-      })));
-    })) };
+      }));
+    }
+    return { title: 'More', body: [h('a', { class: 'search link', href: '#/find' }, UI.icon('find'), 'Find anything'), h('section', { class: 'block' }, rows('')),
+      h('section', { class: 'block folds' }, groups.map(function (g) { return App.fold('more-' + g, g, rows(g), within(g).map(function (n) { return n[1]; }).join(', ')); }))] };
   };
 
   var THEMES = [['eucalyptus', 'Eucalyptus'], ['harbor', 'Harbor'], ['plum', 'Plum'], ['pearl', 'Pearl'], ['evening', 'Evening'], ['midnight', 'Midnight']];
@@ -304,10 +317,10 @@
   function themeButton(t, key, cls) {
     return h('button', { type: 'button', class: cls, role: 'radio', 'aria-checked': App.S.settings.theme === t[0] ? 'true' : 'false', 'data-theme': t[0], 'data-key': key + t[0], onclick: function () { App.S.settings.theme = t[0]; App.store(); App.render(); } }, h('i', null, Scenes.rings()), h('span', null, t[1]));
   }
-  function openingBlock() {
-    return h('section', { class: 'block' }, h('h2', null, 'Opening'), h('label', { class: 'check' }, h('input', { type: 'checkbox', class: 'switch', checked: Scenes.on(), 'data-key': 'opening', onchange: function (e) { Scenes.set(e.target.checked); } }), h('span', null, 'Play the opening when the planner starts')),
+  function openingFold() {
+    return App.fold('set-opening', 'Opening', [h('label', { class: 'check' }, h('input', { type: 'checkbox', class: 'switch', checked: Scenes.on(), 'data-key': 'opening', onchange: function (e) { Scenes.set(e.target.checked); App.render(); } }), h('span', null, 'Play the opening when the planner starts')),
       h('p', { class: 'muted small' }, 'It lasts about a second. The full one plays the first time, and as the day gets close the countdown takes a turn. Tap the screen to skip any of them.'),
-      h('div', { class: 'actions' }, btn('Play it now', function () { if (!Scenes.play(App.plan())) UI.toast('This phone is set to reduce motion, so the opening is off.'); }, '', 'play-opening')));
+      h('div', { class: 'actions' }, btn('Play it now', function () { if (!Scenes.play(App.plan())) UI.toast('This phone is set to reduce motion, so the opening is off.'); }, '', 'play-opening'))], Scenes.on() ? 'On' : 'Off');
   }
 
   App.views.settings = function () {
@@ -318,21 +331,22 @@
         h('p', null, 'Your plan is saved on this device only. Phones can erase saved website data, so keep a backup file somewhere else, such as Files, iCloud Drive or email.'),
         h('p', { class: 'muted small' }, S.lastBackupAt ? 'Last backup: ' + App.date(Calc.todayISO(new Date(S.lastBackupAt))) + '. ' + App.plural(S.changesSinceBackup, 'change') + ' since.' : 'No backup yet.', photoSize ? ' Your photos make the file about ' + (photoSize < 1048576 ? 'one' : Math.ceil(photoSize / 1048576)) + ' MB.' : ''),
         h('div', { class: 'actions' }, btn('Back up now', backup, 'primary', 'backup'), btn('Restore a backup', function () { file.click(); }, '', 'restore'), Store.beforeRestore() ? btn('Undo last restore', undoRestore, '', 'undo-restore') : null), file),
-      h('section', { class: 'block' }, h('h2', null, 'Two phones do not sync'),
-        h('p', null, 'This planner has no account and no server. If two people use it, each phone has its own separate plan. You can send a backup file to another phone and restore it there, but that replaces everything on that phone, and later changes do not travel between them. Keep one phone as the main copy.')),
-      h('section', { class: 'block' }, h('h2', null, 'What leaves this device'),
-        h('p', null, 'Nothing, unless you ask for it. Weather is the only page that goes online, and only when you tap a button there. It sends the town you searched for and the dates to Open-Meteo.com. Like any website, that service can also see your internet address and the web address of this planner. Your names, guests, money, photos and vows are never sent.')),
-      h('section', { class: 'block' }, h('h2', null, 'Color theme'), h('div', { class: 'themes', role: 'radiogroup', 'aria-label': 'Color theme' }, THEMES.map(function (t) {
-        return themeButton(t, 'th-', 'theme');
-      }))), openingBlock(),
-      h('section', { class: 'block' }, h('h2', null, 'Details'), h('ul', { class: 'rows' },
+      h('section', { class: 'block' }, h('h2', null, 'Your wedding'), h('ul', { class: 'rows' },
         settingRow('Wedding date and names', s.weddingDate ? App.date(s.weddingDate) : 'Not set', dateForm, 'sd'),
         settingRow('Currency', s.currency, currencyForm, 'sc'),
         settingRow('Guest count for costs', String(Calc.headcount(S).count), App.headcountForm, 'sg'))),
-      h('section', { class: 'block' }, h('h2', null, 'Spreadsheets'), h('p', { class: 'muted small' }, 'CSV files open in Excel. They are for reading and sums. Only a backup file can restore the planner.'),
-        h('div', { class: 'actions' }, btn('Budget', function () { App.exportCSV('budget'); }), btn('Payments', function () { App.exportCSV('payments'); }), btn('Month by month', function () { App.exportCSV('months'); }), btn('Money history', function () { App.exportCSV('history'); }), btn('Guests', function () { App.exportCSV('guests'); }), btn('Addresses', function () { App.exportCSV('addresses'); }), btn('Honeymoon', function () { App.exportCSV('honeymoon'); }), btn('Tips', function () { App.exportCSV('tips'); }), btn('Paying me back', function () { App.exportCSV('paid-back'); }))),
-      App.installed ? null : h('section', { class: 'block' }, h('h2', null, 'Install on iPhone'), h('div', { class: 'notice' }, installSteps())),
-      h('section', { class: 'block' }, h('h2', null, 'Start over'), h('p', { class: 'muted small' }, 'Erases the whole plan from this device. Make a backup first if you might want it.'), h('div', { class: 'actions' }, btn('Erase everything', eraseAll, 'danger', 'erase')))
+      h('section', { class: 'block folds' },
+      App.fold('set-colors', 'Color theme', h('div', { class: 'themes', role: 'radiogroup', 'aria-label': 'Color theme' }, THEMES.map(function (t) {
+        return themeButton(t, 'th-', 'theme');
+      })), THEMES.filter(function (t) { return t[0] === s.theme; })[0][1]), openingFold(),
+      App.fold('set-csv', 'Spreadsheets', [h('p', { class: 'muted small' }, 'CSV files open in Excel. They are for reading and sums. Only a backup file can restore the planner.'),
+        h('div', { class: 'actions' }, btn('Budget', function () { App.exportCSV('budget'); }), btn('Payments', function () { App.exportCSV('payments'); }), btn('Month by month', function () { App.exportCSV('months'); }), btn('Money history', function () { App.exportCSV('history'); }), btn('Guests', function () { App.exportCSV('guests'); }), btn('Addresses', function () { App.exportCSV('addresses'); }), btn('Honeymoon', function () { App.exportCSV('honeymoon'); }), btn('Tips', function () { App.exportCSV('tips'); }), btn('Paying me back', function () { App.exportCSV('paid-back'); }))]),
+      App.installed ? null : App.fold('set-install', 'Install on iPhone', h('div', { class: 'notice' }, installSteps())),
+      App.fold('set-sync', 'Two phones do not sync',
+        h('p', null, 'This planner has no account and no server. If two people use it, each phone has its own separate plan. You can send a backup file to another phone and restore it there, but that replaces everything on that phone, and later changes do not travel between them. Keep one phone as the main copy.')),
+      App.fold('set-private', 'What leaves this device',
+        h('p', null, 'Nothing, unless you ask for it. Weather is the only page that goes online, and only when you tap a button there. It sends the town you searched for and the dates to Open-Meteo.com. Like any website, that service can also see your internet address and the web address of this planner. Your names, guests, money, photos and vows are never sent.')),
+      App.fold('set-erase', 'Start over', [h('p', { class: 'muted small' }, 'Erases the whole plan from this device. Make a backup first if you might want it.'), h('div', { class: 'actions' }, btn('Erase everything', eraseAll, 'danger', 'erase'))]))
     ] };
   };
   function settingRow(label, value, run, key) { return h('li', null, h('button', { type: 'button', class: 'row', 'data-key': key, onclick: run }, h('span', { class: 'main' }, h('b', null, label)), h('span', { class: 'end muted' }, value))); }

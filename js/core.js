@@ -71,15 +71,16 @@
   App.remove = function (list, id) { var i = list.findIndex(function (x) { return x.id === id; }); if (i >= 0) list.splice(i, 1); };
 
   /* ---------- pages ---------- */
+  // Name, title, icon, where it shows, and the group it is folded into under More. An empty group is always in view there.
   var NAV = [
     ['home', 'Home', 'home'], ['budget', 'Budget', 'budget'], ['payments', 'Payments', 'payments'],
     ['guests', 'Guests', 'guests'],
     ['find', 'Find', 'find', 'wide'],
-    ['calendar', 'Calendar', 'calendar', 'wide', 'Planning'], ['vendors', 'Vendors', 'vendors', 'wide', 'Planning'], ['checklist', 'Checklist', 'checklist', 'wide', 'Planning'], ['nj', 'New Jersey rules', 'rules', 'wide', 'Planning'], ['party', 'Bridal party', 'party', 'wide', 'Planning'], ['seating', 'Seating', 'seating', 'wide', 'Planning'],
-    ['timeline', 'Day-of timeline', 'timeline', 'wide', 'Planning'], ['lists', 'Lists', 'lists', 'wide', 'Planning'], ['weather', 'Weather', 'weather', 'wide', 'Planning'],
+    ['calendar', 'Calendar', 'calendar', 'wide', ''], ['vendors', 'Vendors', 'vendors', 'wide', ''], ['checklist', 'Checklist', 'checklist', 'wide', ''], ['nj', 'New Jersey rules', 'rules', 'wide', 'Planning the day'], ['party', 'Bridal party', 'party', 'wide', 'Planning the day'], ['seating', 'Seating', 'seating', 'wide', 'Planning the day'],
+    ['timeline', 'Day-of timeline', 'timeline', 'wide', 'Planning the day'], ['lists', 'Lists', 'lists', 'wide', 'Planning the day'], ['weather', 'Weather', 'weather', 'wide', 'Planning the day'],
     ['tips', 'Vendor tips', 'tips', 'wide', 'Money and gifts'], ['owed', 'Paying me back', 'owed', 'wide', 'Money and gifts'], ['honeymoon', 'Honeymoon', 'honeymoon', 'wide', 'Money and gifts'], ['registry', 'Gift registry', 'registry', 'wide', 'Money and gifts'],
     ['mood', 'Mood board', 'mood', 'wide', 'Ideas and words'], ['music', 'Music', 'music', 'wide', 'Ideas and words'], ['vows', 'Vows', 'vows', 'wide', 'Ideas and words'],
-    ['settings', 'Settings', 'settings', 'wide', 'This planner'], ['more', 'More', 'more', 'narrow']
+    ['settings', 'Settings', 'settings', 'wide', ''], ['more', 'More', 'more', 'narrow']
   ];
   var UNDER_MORE = NAV.filter(function (n) { return n[3] === 'wide'; }).map(function (n) { return n[0]; });
   App.NAV = NAV;
@@ -156,12 +157,24 @@
       return h('div', { class: r[2] || '' }, h('dt', null, r[0]), h('dd', { class: r[3] || '' }, r[1]));
     }));
   };
-  // Paid and still owed, drawn to the scale of the plan, with each amount written beside its color.
-  App.moneyBar = function (t) {
-    var scale = Math.max(t.planned, t.expected, t.paid, 1), paid = h('i', { class: 'paid' }), owed = h('i', { class: 'owed' });
-    paid.style.width = Math.max(0, t.paid / scale * 100) + '%'; owed.style.width = Math.max(0, t.owed / scale * 100) + '%';
-    return [h('div', { class: 'bar', role: 'img', 'aria-label': 'Paid ' + App.money(t.paid) + ' and still owed ' + App.money(t.owed) + ' of a total budget of ' + App.money(t.planned) }, t.paid > 0 ? paid : null, t.owed > 0 ? owed : null),
-      h('dl', { class: 'key' }, h('div', null, h('dt', { class: 'paid' }, 'Paid so far'), h('dd', null, App.money(t.paid))), h('div', null, h('dt', { class: 'owed' }, t.owed < 0 ? 'Paid more than expected cost' : 'Still owed'), h('dd', { class: t.owed < 0 ? 'over' : '' }, App.money(t.owed))))];
+  // Total, spent and left, then one line saying what is still to pay. Total minus spent is always left.
+  App.totals = function (b) {
+    var t = b.total, left = t.planned - t.paid, spent = h('i', { class: 'paid' }), m = App.money, over = t.difference < 0;
+    function big(label, c, cls) { return h('div', null, h('dt', null, label), h('dd', { class: 'display ' + (cls || '') }, m(c).replace(/\.00$/, ''))); }
+    spent.style.width = Math.max(0, Math.min(1, t.paid / Math.max(t.planned, 1))) * 100 + '%';
+    var end = t.difference > 0 ? ', which leaves ' + m(t.difference) + ' free.' : over ? ', which goes ' + m(-t.difference) + ' over budget.' : ', right on budget.';
+    var say = t.owed > 0 ? 'Still to pay: ' + m(t.owed) + end : t.owed < 0 ? 'You have paid ' + m(-t.owed) + ' more than the expected cost.' : t.expected > 0 ? 'Everything is paid' + (over ? ', ' + m(-t.difference) + ' over budget.' : '.') : '';
+    var long = [t.planned, t.paid, left].some(function (c) { return c % 100 || Math.abs(c) >= 100000000; });
+    return [h('dl', { class: 'trio' + (long ? ' long' : '') }, big('Total budget', t.planned), big('Spent', t.paid), big(left < 0 ? 'Over by' : 'Left', Math.abs(left), left < 0 ? 'over' : '')),
+      h('div', { class: 'bar', role: 'img', 'aria-label': 'Spent ' + m(t.paid) + ' of a total budget of ' + m(t.planned) }, t.paid > 0 ? spent : null),
+      say ? h('p', { class: 'small ' + (over || t.owed < 0 ? 'over' : 'muted') }, say) : null,
+      b.limit.amount !== null && b.limit.left < 0 ? h('p', { class: 'small over' }, 'The plan is ' + m(-b.limit.left) + ' past the most you want to spend.') : null];
+  };
+  // A folded section. Every change redraws the page, so which ones are open is remembered here until the planner closes.
+  App.fold = function (key, label, kids, note, open) {
+    var was = App.ui.open[key];
+    return h('details', { class: 'more', open: was === undefined ? !!open : was, ontoggle: function (e) { App.ui.open[key] = e.target.open; } },
+      h('summary', { 'data-key': 'fold-' + key }, h('span', null, label, note ? h('small', null, note) : null)), kids);
   };
   App.difference = function (c) { return c === 0 ? 'on plan' : c > 0 ? 'under plan' : 'over plan'; };
   App.fig = function (label, value, note, cls) { return h('div', null, h('dt', null, label), h('dd', { class: cls || '' }, value, note ? h('small', null, note) : null)); };

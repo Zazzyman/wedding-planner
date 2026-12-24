@@ -590,7 +590,13 @@
       var i = find(state.items, p.itemId);
       if (!p.paidOn) add('payment', p.id, p.due, '', (i && nameOf(state.vendors, i.vendorId)) || (i ? i.name : 'Payment'), KIND_LABEL[p.kind], p);
     });
-    state.tasks.forEach(function (t) { if (!t.done) add('task', t.id, t.due, '', t.title, '', t); });
+    // A task with only a month is due when that month ends, or on the wedding day. Those share one line for each month.
+    var months = {};
+    state.tasks.forEach(function (t) {
+      if (t.done) return;
+      if (t.due) add('task', t.id, t.due, '', t.title, '', t); else if (t.month) (months[t.month] = months[t.month] || []).push(t);
+    });
+    Object.keys(months).forEach(function (m) { var n = months[m].length; add('tasks', m, taskDue(months[m][0], st.weddingDate), '', n + (n === 1 ? ' checklist task' : ' checklist tasks'), '', months[m]); });
     add('leave', 'leave', h.start, '', 'Leave for the honeymoon', h.place); add('return', 'return', h.end, '', 'Home from the honeymoon', h.place);
     h.items.forEach(function (i) {
       add('tripdate', i.id, i.date, '', i.name, 'Honeymoon', i);

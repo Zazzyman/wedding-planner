@@ -23,8 +23,8 @@
   ];
 
   function facts(title, rows, before) {
-    return h('section', { class: 'block' }, h('h2', null, title), before || null,
-      h('dl', { class: 'terms' }, rows.map(function (r) { return [h('dt', null, r[0]), h('dd', null, r[1])]; })));
+    return App.fold('nj-' + title, title, [before || null,
+      h('dl', { class: 'terms' }, rows.map(function (r) { return [h('dt', null, r[0]), h('dd', null, r[1])]; }))]);
   }
 
   function bringList() {
@@ -52,7 +52,7 @@
     return { title: 'New Jersey rules', body: [
       h('p', { class: 'muted' }, 'For a wedding in New Jersey. If you marry in another state, use that state’s license rules instead.'),
       dates(),
-      facts('Getting the license', [
+      h('section', { class: 'block folds' }, facts('Getting the license', [
         ['Where to apply', 'With the local registrar in the New Jersey town where either of you lives. That license is good anywhere in the state. If neither of you lives in New Jersey, apply in the town where the ceremony will be, and it is good only there. Call first, because some offices work by appointment.'],
         ['Who goes', 'Both of you, with a witness who is 18 or older. You sign the application there under oath, so do not sign it at home. If one of you applies first to start the wait, the same witness has to come back with the other.'],
         ['The wait', 'The license cannot be issued until 72 hours after you apply, so plan on a second trip to collect it.'],
@@ -72,10 +72,10 @@
         ['Cake', 'Bakery items are not taxed unless the seller supplies plates, forks or napkins.'],
         ['Photos', 'A photographer’s services are taxed. The guide says digital photos sent electronically are not. Ask how yours will be billed.']],
         h('p', null, 'The state rate is 6.625%. When you enter a quote, check whether tax is already in it.')),
-      h('section', { class: 'block' }, h('details', { class: 'more' }, h('summary', null, 'Sources, and what could change'),
+      App.fold('nj-sources', 'Sources, and what could change', [
         h('p', { class: 'small' }, 'Read on ' + App.date(READ) + '. This is a summary, not legal or tax advice. Your registrar and each vendor can confirm the details.'),
         h('p', { class: 'small' }, 'On that day, bills to change when the 72-hour wait falls, allow video appointments, allow more time to report a new name and lower the sales tax rate were all still in committee. Check again before you apply.'),
-        h('ul', { class: 'rows' }, SOURCES.map(function (s) { return h('li', null, App.outLink(s[1], h('span', { class: 'main' }, h('b', null, s[2]), h('span', null, s[0] + ' · ' + s[3])), 'row')); }))))
+        h('ul', { class: 'rows' }, SOURCES.map(function (s) { return h('li', null, App.outLink(s[1], h('span', { class: 'main' }, h('b', null, s[2]), h('span', null, s[0] + ' · ' + s[3])), 'row')); }))]))
     ] };
   };
 })(window);

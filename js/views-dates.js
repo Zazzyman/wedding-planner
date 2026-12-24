@@ -15,7 +15,16 @@
     else root.location.hash = '#/' + (x.type === 'reply' ? 'guests' : x.type === 'wedding' ? 'timeline' : 'honeymoon');
   }
   function amount(x) { return x.type === 'payment' ? money(Calc.signed(x.ref)) : x.type === 'trip' ? money(Calc.tripFigures(x.ref).owed) : ''; }
+  // A month's undated checklist tasks, in one row that opens. This month's, and any that are late, start open.
+  function tasksRow(x) {
+    var day = App.shortDay(x.date), today = App.today(), key = 'cal-' + x.id, open = App.ui.open[key] === undefined ? x.id <= today.slice(0, 7) : App.ui.open[key];
+    return h('li', null, h('button', { type: 'button', class: 'row', 'aria-expanded': open ? 'true' : 'false', 'data-key': key, onclick: function () { App.ui.open[key] = !open; App.render(); } },
+      h('span', { class: 'day' }, h('b', { class: 'display' }, day[0]), h('span', null, day[1])),
+      h('span', { class: 'main' }, h('b', null, x.title), h('span', null, x.date === App.S.settings.weddingDate ? 'By the wedding day' : 'By the end of the month'), x.date < today ? h('span', { class: 'tag late' }, App.plural(Calc.daysBetween(x.date, today), 'day') + ' overdue') : null),
+      UI.icon('chevron', 'chev')), open ? h('ul', { class: 'rows inner' }, x.ref.map(App.taskRow)) : null);
+  }
   function calendarRow(x) {
+    if (x.type === 'tasks') return tasksRow(x);
     var day = App.shortDay(x.date), today = App.today(), late = x.date < today && (x.type === 'payment' || x.type === 'task' || x.type === 'trip' || x.type === 'reply'), end = amount(x);
     return h('li', null, h('button', { type: 'button', class: 'row', 'data-key': 'cal-' + x.type + x.id, onclick: function () { open(x); } },
       h('span', { class: 'day' }, h('b', { class: 'display' }, day[0]), h('span', null, day[1])),
@@ -34,15 +43,17 @@
     var past = all.filter(function (x) { return x.date < today && ['appointment', 'wedding', 'leave', 'return', 'tripdate'].indexOf(x.type) >= 0; }), ahead = all.filter(function (x) { return past.indexOf(x) < 0; });
     return { title: 'Calendar', action: btn('Add', function () { App.appointmentForm(null); }, 'primary', 'add-appt'), body: [
       ahead.length ? null : h('div', { class: 'notice' }, h('h2', null, 'No dates yet'), h('p', null, 'Add venue visits, tastings and fittings here. Payment due dates, checklist dates and honeymoon dates join them by themselves.'), h('div', { class: 'actions' }, btn('Add an appointment', function () { App.appointmentForm(null); }, 'primary', 'first-appt'))),
+      ahead.length && !App.S.appointments.length ? h('p', { class: 'muted' }, 'Tap Add for venue visits, tastings and fittings. Payments, checklist and honeymoon dates show up here by themselves.') : null,
       byMonth(ahead),
-      ahead.some(function (x) { return x.date >= today; }) ? h('section', { class: 'block' }, h('h2', null, 'Get reminders'), h('p', null, 'This planner cannot send alerts. Your phone’s own calendar can, so save these dates as a calendar file and open it there. Payments remind you three days ahead and appointments one day ahead.'),
-        h('div', { class: 'actions' }, btn('Save dates for my calendar', function () { saveDates(ahead.filter(function (x) { return x.date >= today; }), 'wedding-dates'); }, '', 'cal-save')), h('p', { class: 'muted small' }, 'It is a copy. If a date changes here, save the file again.')) : null,
-      past.length ? h('section', { class: 'block' }, h('details', { class: 'more' }, h('summary', null, 'Past (' + past.length + ')'), h('ul', { class: 'rows' }, past.slice().reverse().map(calendarRow)))) : null
+      h('section', { class: 'block folds' }, ahead.some(function (x) { return x.date >= today; }) ? App.fold('cal-remind', 'Get reminders', [h('p', null, 'This planner cannot send alerts. Your phone’s own calendar can, so save these dates as a calendar file and open it there. Payments remind you three days ahead and appointments one day ahead.'),
+        h('div', { class: 'actions' }, btn('Save dates for my calendar', function () { saveDates(ahead.filter(function (x) { return x.date >= today; }), 'wedding-dates'); }, '', 'cal-save')), h('p', { class: 'muted small' }, 'It is a copy. If a date changes here, save the file again.')]) : null,
+        past.length ? App.fold('cal-past', 'Past (' + past.length + ')', h('ul', { class: 'rows' }, past.slice().reverse().map(calendarRow))) : null)
     ] };
   };
 
   function event(x) {
     var pay = x.type === 'payment' || x.type === 'trip';
+    if (x.type === 'tasks') return { type: x.type, id: x.id, date: x.date, time: '', title: x.title + ' to finish', where: '', note: x.ref.map(function (t) { return t.title; }).join('\n'), alarm: false };
     return { type: x.type, id: x.id, date: x.date, time: x.time, title: (pay ? 'Pay ' : '') + x.title + (pay ? ', ' + amount(x) : ''), where: x.type === 'appointment' ? x.ref.where : '',
       note: x.type === 'appointment' ? [Calc.nameOf(App.S.vendors, x.ref.vendorId), x.ref.notes].filter(Boolean).join('\n') : pay ? x.note : '', alarm: pay || x.type === 'appointment' || x.type === 'reply' };
   }
@@ -54,9 +65,9 @@
   App.appointmentForm = function (a, preset) {
     var x = a || Object.assign({ title: '', date: null, time: '', where: '', vendorId: null, notes: '' }, preset || {});
     UI.form({
-      title: a ? 'Edit appointment' : 'Add an appointment', focus: a ? null : 'title', fields: [
+      title: a ? 'Edit appointment' : 'Add an appointment', focus: a ? null : 'title', more: 'Vendor, notes', fields: [
         { key: 'title', label: 'What', value: x.title, required: true, caps: 'sentences', placeholder: 'Venue visit, tasting, dress fitting' }, { key: 'date', label: 'Date', type: 'date', value: x.date }, { key: 'time', label: 'Time', type: 'time', value: x.time }, { key: 'where', label: 'Where', value: x.where, caps: 'sentences' },
-        { key: 'vendorId', label: 'Vendor', type: 'select', value: x.vendorId || '', options: App.vendorOptions('No vendor') }, { key: 'newVendor', label: 'New vendor name', caps: 'words', show: function (v) { return v.vendorId === '+new'; } }, { key: 'notes', label: 'Notes', type: 'textarea', value: x.notes, placeholder: 'What to bring or ask' },
+        { key: 'vendorId', more: true, label: 'Vendor', type: 'select', value: x.vendorId || '', options: App.vendorOptions('No vendor') }, { key: 'newVendor', more: true, label: 'New vendor name', caps: 'words', show: function (v) { return v.vendorId === '+new'; } }, { key: 'notes', more: true, label: 'Notes', type: 'textarea', value: x.notes, placeholder: 'What to bring or ask' },
         { key: 'cal', type: 'node', make: function () { return a ? btn('Save for my calendar', function () { saveDates([{ type: 'appointment', id: a.id, date: a.date, time: a.time, title: a.title, ref: a }], 'appointment'); }) : null; }, show: function () { return !!a; } }],
       check: function (v) { var e = {}; if (!v.date) e.date = 'Choose a date.'; if (v.vendorId === '+new' && !v.newVendor) e.newVendor = 'Enter the vendor’s name.'; return e; },
       onSubmit: function (v) {

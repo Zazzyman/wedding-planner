@@ -145,18 +145,21 @@
   var formCount = 0;
 
   /* spec: title, fields, submit label, check(values) → { fieldKey: 'message' } for anything wrong, onSubmit(values) once all is well,
-     live(values) → text lines, onChange(key, values, set), remove: { label, run } */
+     live(values) → text lines, onChange(key, values, set), remove: { label, run }.
+     A field marked `more` waits under “More details”, so a form opens with only what it needs first. `more` on the spec names what is in there. */
   function form(spec) {
     var n = ++formCount, controls = {}, liveBox = spec.live ? h('div', { class: 'live', 'aria-live': 'polite' }) : null;
-    var d, body = h('div', { class: 'sheet-body' });
+    var d, body = h('div', { class: 'sheet-body' }), rest = h('div', { class: 'rest' }), extra = null;
 
     spec.fields.forEach(function (f) {
-      if (f.type === 'live') { body.appendChild(liveBox); return; }
-      if (f.type === 'node') { var box = h('div', { class: 'field' }, f.make()); controls[f.key] = { wrap: box, get: function () { return undefined; } }; body.appendChild(box); return; }
-      if (f.type === 'note') { var note = h('p', { class: 'muted small field' }, f.label); controls[f.key] = { wrap: note, get: function () { return undefined; } }; body.appendChild(note); return; }
-      body.appendChild(control(f).wrap);
+      var into = f.more ? rest : body;
+      if (f.type === 'live') { into.appendChild(liveBox); return; }
+      if (f.type === 'node') { var box = h('div', { class: 'field' }, f.make()); controls[f.key] = { wrap: box, get: function () { return undefined; } }; into.appendChild(box); return; }
+      if (f.type === 'note') { var note = h('p', { class: 'muted small field' }, f.label); controls[f.key] = { wrap: note, get: function () { return undefined; } }; into.appendChild(note); return; }
+      into.appendChild(control(f).wrap);
     });
     if (liveBox && !liveBox.parentNode) body.appendChild(liveBox);
+    if (rest.firstChild) { extra = h('details', { class: 'more extra' }, h('summary', null, h('span', null, 'More details', spec.more ? h('small', null, spec.more) : null)), rest); body.appendChild(extra); }
 
     function control(f) {
       var id = 'f' + n + '-' + f.key, helpId = id + '-help', errId = id + '-err', input, wrap;
@@ -225,7 +228,7 @@
     function setError(c, text) { if (!c.err) return; c.err.textContent = text || ''; c.err.hidden = !text; if (text) c.input.setAttribute('aria-invalid', 'true'); else c.input.removeAttribute('aria-invalid'); }
     function refresh() {
       var values = read().values;
-      spec.fields.forEach(function (f) { if (f.show && controls[f.key]) controls[f.key].wrap.hidden = !f.show(values); });
+      spec.fields.forEach(function (f) { if (f.show && controls[f.key]) controls[f.key].wrap.hidden = !f.show(values); if (f.relabel) controls[f.key].wrap.querySelector('label').textContent = f.relabel(values); });
       if (liveBox) {
         var lines = spec.live(values) || [];
         liveBox.replaceChildren(); add(liveBox, lines.map(function (t) { return h('p', null, t); })); liveBox.hidden = !lines.length;
@@ -238,7 +241,8 @@
       if (!Object.keys(errors).length) spec.onSubmit(r.values);
       var first = null;
       Object.keys(controls).forEach(function (k) { if (controls[k].input) { setError(controls[k], errors[k]); if (errors[k] && !first) first = controls[k]; } });
-      if (first) { first.input.focus(); first.wrap.scrollIntoView({ block: 'center' }); return; }
+      // Nothing can be wrong out of sight.
+      if (first) { if (extra && extra.contains(first.wrap)) extra.open = true; first.input.focus(); first.wrap.scrollIntoView({ block: 'center' }); return; }
       d.close();
     }
 

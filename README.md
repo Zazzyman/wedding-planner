@@ -21,6 +21,7 @@ For the money, there is a spending limit, a month-by-month view of what is paid 
 
 ## The look
 
+- Each page leads with what matters most. The rest is folded under Details, More details or a section title, and opens with a tap.
 - There are six color themes in Settings. Two are dark.
 - A short opening plays when the planner is opened, and the countdown fills the screen when the date is set and as the day gets close. Tap anywhere to skip. Settings, then Opening, turns them off, and they never play on a phone set to Reduce Motion.
 - The drawings and scenes are in `js/scenes.js` and `css/scenes.css`. They never read or change anything in the plan, and the planner is already drawn underneath them.

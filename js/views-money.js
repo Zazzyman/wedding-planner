@@ -8,7 +8,8 @@
   App.views.budget = function (part) {
     var S = App.S, b = Calc.budget(S);
     if (part !== 'table' && part !== 'payers' && part !== 'history') part = '';
-    var body = [App.seg('budget', part, [['', 'Categories'], ['table', 'Table'], ['payers', 'Who pays'], ['history', 'History']])];
+    // With nothing entered there is only one thing to do here, so the other views wait.
+    var body = [part || S.items.length || S.payers.length ? App.seg('budget', part, [['', 'Categories'], ['table', 'Table'], ['payers', 'Who pays'], ['history', 'History']]) : null];
     if (part === 'payers') body = body.concat(payersView(b));
     else if (part === 'table') body = body.concat(tableView(b));
     else if (part === 'history') body = body.concat(historyView());
@@ -23,7 +24,7 @@
 
   function totalsBlock(b) {
     var t = b.total, ct = b.contingency, lim = b.limit;
-    return h('section', { class: 'block' }, h('div', { class: 'block-head' }, h('h2', null, 'Totals'), btn('Limit and contingency', App.limitForm, 'quiet', 'contingency')),
+    return h('section', { class: 'block' }, h('h2', { class: 'sr' }, 'Totals'), App.totals(b), App.fold('budget-details', 'Details', [
       App.ledger([
         ['Planned items', money(b.items.planned)],
         [contingencyName(), money(ct.amount)],
@@ -31,10 +32,12 @@
         lim.amount === null ? null : ['Most you want to spend', money(lim.amount), 'gap'],
         lim.amount === null ? null : [lim.left < 0 ? 'Planned past your limit' : 'Room under your limit', money(lim.left), '', lim.left < 0 ? 'over' : ''],
         ['Expected cost', money(t.expected), 'gap'],
-        [t.difference < 0 ? 'Over budget' : 'Left in the budget', money(t.difference), '', t.difference < 0 ? 'over' : ''],
-      ]), App.moneyBar(t),
+        [t.difference < 0 ? 'Over budget' : 'Under budget', money(t.difference), '', t.difference < 0 ? 'over' : ''],
+        ['Paid so far', money(t.paid), 'gap'], ['Still owed', money(t.owed), '', t.owed < 0 ? 'over' : '']
+      ]),
       ct.overrun > 0 ? h('p', { class: 'small' }, 'Items are ' + money(ct.overrun) + ' over plan in total. ' +
-        (ct.overrun <= ct.amount ? 'The contingency covers it, with ' + money(ct.left) + ' left.' : ct.amount ? 'That uses all of the contingency and goes ' + money(ct.overrun - ct.amount) + ' past it.' : 'There is no contingency set to cover it.')) : null);
+        (ct.overrun <= ct.amount ? 'The contingency covers it, with ' + money(ct.left) + ' left.' : ct.amount ? 'That uses all of the contingency and goes ' + money(ct.overrun - ct.amount) + ' past it.' : 'There is no contingency set to cover it.')) : null,
+      h('div', { class: 'actions' }, btn('Limit and contingency', App.limitForm, '', 'contingency'))]));
   }
 
   function warnings(b) {
@@ -51,15 +54,19 @@
 
   function categoriesView(b) {
     var used = b.categories.filter(function (c) { return c.rows.length; }), unused = b.categories.filter(function (c) { return !c.rows.length; });
+    var chips = h('div', { class: 'chips' }, unused.map(function (c) { return h('button', { type: 'button', class: 'chip', 'data-key': 'cat-' + c.category.id, onclick: function () { App.itemForm(null, c.category.id); } }, c.category.name); }));
+    var edit = btn('Edit categories', editCategories, '', 'edit-cats');
+    if (!used.length) return [
+      h('section', { class: 'block' }, h('h2', null, 'Start with a category'), h('p', { class: 'muted' }, 'Tap one to add its first item. Every amount starts blank.'), chips),
+      b.total.planned || b.limit.amount !== null ? totalsBlock(b) : null, h('div', { class: 'actions' }, edit)];
     return warnings(b).concat([
       totalsBlock(b),
-      used.length ? h('h2', { class: 'section-title' }, 'Categories') : null,
+      h('h2', { class: 'section-title' }, 'Categories'),
       used.map(categoryBlock),
-      h('h2', { class: 'section-title' }, used.length ? 'Not used yet' : 'Start with a category'),
-      used.length ? null : h('p', { class: 'muted' }, 'Tap one to add its first item. Every amount starts blank.'),
-      h('div', { class: 'chips' }, unused.map(function (c) { return h('button', { type: 'button', class: 'chip', 'data-key': 'cat-' + c.category.id, onclick: function () { App.itemForm(null, c.category.id); } }, c.category.name); })),
-      h('div', { class: 'actions' }, btn('Edit categories', editCategories, '', 'edit-cats'), exportBtn()),
-      checksBlock(b), termsBlock()
+      h('section', { class: 'block folds' },
+        unused.length ? App.fold('budget-unused', 'Add to another category', chips, unused.length + ' not used yet') : null,
+        App.fold('budget-files', 'Edit categories or export', h('div', { class: 'actions' }, edit, exportBtn())),
+        checksFold(b), termsFold())
     ]);
   }
 
@@ -70,6 +77,10 @@
     UI.saveFile('wedding-' + kind + '-' + App.today() + '.csv', 'text/csv', text).then(function (r) { if (r === 'downloaded') UI.toast('CSV file created. It opens in Excel.'); });
   };
 
+  // What it costs, what is paid and what is owed. The rest of the figures wait under Details.
+  function mainFigures(f) {
+    return h('dl', { class: 'figs' }, App.fig('Expected cost', money(f.expected)), App.fig('Paid', money(f.paid)), App.fig('Still owed', money(f.owed), f.owed < 0 ? 'overpaid' : null, f.owed < 0 ? 'over' : ''));
+  }
   function figures(f, withNotes) {
     return h('dl', { class: 'figs' },
       App.fig('Planned', money(f.planned)),
@@ -85,11 +96,12 @@
     var shown = Object.assign({}, t, { quoted: t.quotedItems ? t.quoted : null, actual: t.actualItems ? t.actual : null });
     return h('section', { class: 'block cat' },
       h('button', { type: 'button', class: 'row', 'aria-expanded': open ? 'true' : 'false', 'data-key': 'cat-' + id, onclick: function () { App.ui.open[id] = !open; App.render(); } },
-        root.Scenes.meter(t.paid, t.expected, null), h('span', { class: 'main' }, h('b', null, c.category.name), h('span', null, App.plural(t.items, 'item') + (t.expected > 0 ? ' · ' + (t.paid >= t.expected ? 'paid' : Math.max(0, Math.floor(t.paid / t.expected * 100)) + '% paid') : ''))),
-        h('span', { class: 'end num' }, money(t.expected), h('span', { class: t.difference < 0 ? 'over' : '' }, t.difference === 0 ? (t.expected ? 'on plan' : 'no cost yet') : money(t.difference) + (t.difference < 0 ? ' over' : ' under'))), UI.icon('chevron', 'chev')),
-      open ? h('div', { class: 'inside' }, figures(shown, true),
+        h('span', { class: 'main' }, h('b', null, c.category.name), h('span', null, App.plural(t.items, 'item') + (t.expected > 0 ? ' · ' + (t.paid >= t.expected ? 'paid' : Math.max(0, Math.floor(t.paid / t.expected * 100)) + '% paid') : ''))),
+        h('span', { class: 'end num' }, money(t.expected), t.difference === 0 ? null : h('span', { class: t.difference < 0 ? 'over' : '' }, money(Math.abs(t.difference)) + (t.difference < 0 ? ' over' : ' under'))), UI.icon('chevron', 'chev')),
+      open ? h('div', { class: 'inside' },
         h('ul', { class: 'rows' }, c.rows.map(function (r) { return h('li', null, itemRow(r)); })),
-        btn('Add item to ' + c.category.name, function () { App.itemForm(null, id); }, 'quiet', 'add-' + id)) : null);
+        btn('Add item to ' + c.category.name, function () { App.itemForm(null, id); }, 'quiet', 'add-' + id),
+        c.rows.length > 1 ? App.fold('cat-details-' + id, 'Details', figures(shown, true)) : null) : null);
   }
 
   function itemRow(r) {
@@ -116,7 +128,7 @@
         h('div', { class: 'actions' }, exportBtn(), btn('Print a report', function () { App.print('budget'); }, '', 'print-budget'), btn('Save as a page', function () { App.savePaper('budget'); }, '', 'page-budget'))),
       h('section', { class: 'block' }, h('h2', null, 'How firm the expected cost is'), App.ledger([
         ['From final bills', money(b.basis.actual)], ['From quotes', money(b.basis.quoted)], ['From your plan only', money(b.basis.planned)], ['Expected cost', money(t.expected), 'total']])),
-      checksBlock(b), termsBlock()
+      h('section', { class: 'block folds' }, checksFold(b), termsFold())
     ]);
   }
 
@@ -129,34 +141,35 @@
     rows.push({ sum: ['Total', '', money(t.planned), money(t.expected), money(t.paid), money(t.owed), money(t.difference)] });
     return { title: 'Wedding budget', file: 'wedding-budget-report', nodes: [
       h('h1', null, 'Wedding budget'), h('p', null, [S.settings.names, 'As of ' + App.date(today)].filter(Boolean).join(' · ')),
-      App.paperTable(['Summary', ''], [b.limit.amount === null ? null : ['Most you want to spend', money(b.limit.amount)], ['Total budget', money(t.planned)], ['Expected cost', money(t.expected)], [t.difference < 0 ? 'Over budget' : 'Left in the budget', money(t.difference)], ['Paid so far', money(t.paid)], ['Still owed', money(t.owed)]].filter(Boolean), [1]),
+      App.paperTable(['Summary', ''], [b.limit.amount === null ? null : ['Most you want to spend', money(b.limit.amount)], ['Total budget', money(t.planned)], ['Expected cost', money(t.expected)], [t.difference < 0 ? 'Over budget' : 'Under budget', money(t.difference)], ['Paid so far', money(t.paid)], ['Still owed', money(t.owed)]].filter(Boolean), [1]),
       h('h2', null, 'By item'), App.paperTable(['Category', 'Item', 'Planned', 'Expected', 'Paid', 'Owed', 'Difference'], rows, [2, 3, 4, 5, 6], 'wide'),
       open.length ? [h('h2', null, 'Payments still to make'), App.paperTable(['Due', 'To', 'Type', 'Amount'], open.map(function (p) { return [p.due ? App.date(p.due) : 'No date', App.paymentTitle(p), Calc.KIND_LABEL[p.kind], money(Calc.signed(p))]; }).concat({ sum: ['Total', '', '', money(due)] }), [3])] : null
     ] };
   };
 
-  function checksBlock(b) {
+  function checksFold(b) {
     var good = b.checks.filter(function (c) { return c.ok; }).length, all = good === b.checks.length;
-    return h('section', { class: 'block' }, h('details', { class: 'more', open: !all }, h('summary', null, all ? 'All ' + good + ' cross-checks agree' : (b.checks.length - good) + ' cross-checks do not agree'),
+    return App.fold('budget-checks' + (all ? '' : '-wrong'), all ? 'All ' + good + ' cross-checks agree' : (b.checks.length - good) + ' cross-checks do not agree', [
       h('p', { class: 'muted small' }, 'Each line works out one number two separate ways. They should always match.'),
       h('ul', { class: 'rows' }, b.checks.map(function (c) {
         return h('li', { class: 'row' }, h('span', { class: 'main' }, h('b', null, c.name), h('span', { class: 'num' }, money(c.left) + (c.ok ? ' = ' : ' is not ') + money(c.right))), h('span', { class: 'tag' + (c.ok ? '' : ' late') }, c.ok ? 'Agrees' : 'Check'));
-      }))));
+      }))], null, !all);
   }
 
-  function termsBlock() {
+  function termsFold() {
     var T = [
       ['Planned', 'What you mean to spend. Per-guest items use your planned guest count, so the plan does not move by itself.'],
       ['Quoted', 'What the vendor quoted. Per-guest quotes use today’s headcount.'],
       ['Actual', 'The final bill, as a total. Once it is in, it replaces the quote and no longer moves with the headcount.'],
       ['Expected cost', 'The best number so far: the actual, or else the quote, or else the plan.'],
-      ['Paid', 'Payments marked paid, less refunds.'],
+      ['Paid, or spent', 'Payments marked paid, less refunds.'],
+      ['Left', 'Total budget minus what is spent so far. Some of it may already be owed, and the line below the bar says how much.'],
       ['Still owed', 'Expected cost minus paid. Items with only a plan are included, because you still expect to pay them.'],
       ['Difference', 'Planned minus expected cost. In parentheses, it is over plan.'],
       ['Most you want to spend', 'Your ceiling. It is compared with the total budget, so you can see how much room is left.'],
       ['Contingency', 'Money set aside for surprises. It is part of the total budget but is never counted as a cost.']
     ];
-    return h('section', { class: 'block' }, h('details', { class: 'more' }, h('summary', null, 'How the numbers work'), h('dl', { class: 'terms small' }, T.map(function (t) { return [h('dt', null, t[0]), h('dd', null, t[1])]; }))));
+    return App.fold('budget-terms', 'How the numbers work', h('dl', { class: 'terms small' }, T.map(function (t) { return [h('dt', null, t[0]), h('dd', null, t[1])]; })));
   }
 
   /* ---------- who pays ---------- */
@@ -267,12 +280,12 @@
       var who = it.split.map(function (s) { return Calc.nameOf(S.payers, s.payerId) + (s.bps < 10000 ? ' ' + Calc.formatPercent(s.bps) : ''); }).join(', ');
       return h('div', null,
         h('p', { class: 'muted' }, [Calc.nameOf(S.categories, it.categoryId), vendor ? vendor.name : 'no vendor yet', who ? 'paid by ' + who : 'no payer yet'].join(' · ')),
-        figures(f), perGuestLine(it, f) ? h('p', { class: 'small muted' }, perGuestLine(it, f)) : null,
-        it.notes ? h('p', { class: 'small pre' }, it.notes) : null,
+        mainFigures(f), it.notes ? h('p', { class: 'small pre' }, it.notes) : null,
         h('div', { class: 'actions' }, btn('Edit item', function () { App.itemForm(it); }, 'primary', 'edit-item'), isTips(it) ? h('a', { class: 'btn', href: '#/tips', onclick: function () { api.close(); } }, 'Open vendor tips') : btn('Add payment', function () { App.paymentForm(null, { itemId: id }); }, '', 'item-pay'), vendor ? btn('Open vendor', function () { App.vendorSheet(vendor.id); }) : null),
         h('h3', { class: 'section-title' }, 'Payments'),
         pays.length ? h('ul', { class: 'rows' }, pays.map(function (p) { return h('li', null, paymentRow(p, true)); })) : h('p', { class: 'empty' }, 'None yet.'),
-        f.unscheduled !== 0 && (pays.length || f.basis === 'quoted' || f.basis === 'actual') ? h('p', { class: 'small ' + (f.unscheduled < 0 ? 'over' : 'muted') }, f.unscheduled > 0 ? money(f.unscheduled) + ' has no payment scheduled yet.' : 'Payments are ' + money(-f.unscheduled) + ' more than the expected cost.') : null);
+        f.unscheduled !== 0 && (pays.length || f.basis === 'quoted' || f.basis === 'actual') ? h('p', { class: 'small ' + (f.unscheduled < 0 ? 'over' : 'muted') }, f.unscheduled > 0 ? money(f.unscheduled) + ' has no payment scheduled yet.' : 'Payments are ' + money(-f.unscheduled) + ' more than the expected cost.') : null,
+        App.fold('item-details', 'Details', [figures(f), perGuestLine(it, f) ? h('p', { class: 'small muted' }, perGuestLine(it, f)) : null], 'Planned, quoted, actual'));
     });
   };
   // The one budget item that the tip calculator keeps up to date.
@@ -296,22 +309,22 @@
       { key: 'tipnote', type: 'note', label: 'The cost and payments here come from Vendor tips. Change them there. You can still set a plan and who pays.', show: function () { return tips; } },
       { key: 'name', label: 'Item', value: it.name || (categoryId ? Calc.nameOf(S.categories, categoryId) : ''), required: true, caps: 'sentences' },
       { key: 'categoryId', label: 'Category', type: 'select', value: it.categoryId, options: S.categories.map(function (c) { return { value: c.id, label: c.name }; }) },
-      { key: 'basis', label: 'Priced', type: 'select', show: own, value: it.basis, options: [{ value: 'fixed', label: 'Fixed price' }, { value: 'guest', label: 'Per guest' }] },
-      { key: 'plannedGuests', label: 'Planned guest count', type: 'count', value: S.settings.plannedGuests, show: guest, help: 'Used for every per-guest plan in the budget.' },
-      { key: 'planned', label: 'Planned', type: 'money', value: it.planned, help: 'For per-guest items, enter the price for one guest.' },
-      { key: 'quoted', label: 'Quoted', type: 'money', show: own, value: it.quoted, help: 'Include tax, service and tips if the vendor charges them.' },
-      { key: 'actual', label: 'Actual (final bill)', type: 'money', show: own, value: it.actual, help: 'Always the full total. Leave blank until the final bill arrives.' },
+      { key: 'planned', label: 'Planned amount', relabel: function (v) { return guest(v) ? 'Planned amount for each guest' : 'Planned amount'; }, type: 'money', value: it.planned },
       { type: 'live' },
-      { key: 'vendorId', label: 'Vendor', type: 'select', show: own, value: it.vendorId || '', options: App.vendorOptions() },
-      { key: 'newVendor', label: 'New vendor name', caps: 'words', show: function (v) { return v.vendorId === '+new'; } },
-      { key: 'who', label: 'Who is paying', type: 'select', value: who, options: whoOptions },
-      { key: 'newPayer', label: 'New person’s name', caps: 'words', show: function (v) { return v.who === '+new'; } }
+      { key: 'basis', more: true, label: 'Priced', type: 'select', show: own, value: it.basis, options: [{ value: 'fixed', label: 'Fixed price' }, { value: 'guest', label: 'Per guest' }], help: 'For per-guest items, the planned amount is the price for one guest.' },
+      { key: 'plannedGuests', more: true, label: 'Planned guest count', type: 'count', value: S.settings.plannedGuests, show: guest, help: 'Used for every per-guest plan in the budget.' },
+      { key: 'quoted', more: true, label: 'Quoted', type: 'money', show: own, value: it.quoted, help: 'Include tax, service and tips if the vendor charges them.' },
+      { key: 'actual', more: true, label: 'Actual (final bill)', type: 'money', show: own, value: it.actual, help: 'Always the full total. Leave blank until the final bill arrives.' },
+      { key: 'vendorId', more: true, label: 'Vendor', type: 'select', show: own, value: it.vendorId || '', options: App.vendorOptions() },
+      { key: 'newVendor', more: true, label: 'New vendor name', caps: 'words', show: function (v) { return v.vendorId === '+new'; } },
+      { key: 'who', more: true, label: 'Who is paying', type: 'select', value: who, options: whoOptions },
+      { key: 'newPayer', more: true, label: 'New person’s name', caps: 'words', show: function (v) { return v.who === '+new'; } }
     ];
     S.payers.forEach(function (p) {
       var s = it.split.filter(function (x) { return x.payerId === p.id; })[0];
-      fields.push({ key: 'pct-' + p.id, label: p.name + ' (%)', type: 'percent', value: s ? s.bps : null, show: split });
+      fields.push({ key: 'pct-' + p.id, more: true, label: p.name + ' (%)', type: 'percent', value: s ? s.bps : null, show: split });
     });
-    fields.push({ key: 'notes', label: 'Notes', type: 'textarea', value: it.notes });
+    fields.push({ key: 'notes', more: true, label: 'Notes', type: 'textarea', value: it.notes });
 
     function shares(v) {
       if (v.who === 'split') return S.payers.map(function (p) { return { payerId: p.id, bps: v['pct-' + p.id] || 0 }; }).filter(function (x) { return x.bps > 0; });
@@ -321,7 +334,7 @@
       return { id: it.id || 'draft', name: v.name, categoryId: v.categoryId, basis: v.basis, planned: v.planned, quoted: v.quoted, actual: v.actual, split: [], vendorId: null, notes: '' };
     }
     UI.form({
-      title: item ? 'Edit item' : 'Add an item', fields: fields,
+      title: item ? 'Edit item' : 'Add an item', fields: fields, more: tips ? 'Who pays, notes' : 'Quote, final bill, price per guest, vendor, who pays, notes',
       live: function (v) {
         var copy = Object.assign({}, S, { settings: Object.assign({}, S.settings, { plannedGuests: v.plannedGuests }) }), d = draft(v), f = Calc.itemFigures(d, copy), lines = [];
         if (f.basis === 'none') return [];
@@ -330,7 +343,8 @@
           if (d.planned !== null) lines.push('Planned: ' + money(d.planned) + ' × ' + (v.plannedGuests || 0) + ' = ' + money(f.planned));
           if (d.quoted !== null) lines.push('Quoted: ' + money(d.quoted) + ' × ' + n + ' guests today = ' + money(f.quoted));
         }
-        lines.push('Expected cost ' + money(f.expected) + ', ' + (f.difference === 0 ? 'on plan' : money(Math.abs(f.difference)) + (f.difference < 0 ? ' over plan' : ' under plan')));
+        // A plain plan already says what it costs.
+        if (d.basis === 'guest' || d.quoted !== null || d.actual !== null) lines.push('Expected cost ' + money(f.expected) + ', ' + (f.difference === 0 ? 'on plan' : money(Math.abs(f.difference)) + (f.difference < 0 ? ' over plan' : ' under plan')));
         if (f.paid) lines.push('Paid ' + money(f.paid) + ', still owed ' + money(f.owed));
         return lines;
       },
@@ -457,22 +471,22 @@
     });
     var first = Calc.find(S.items, p.itemId);
     UI.form({
-      title: pay ? 'Edit payment' : 'Add a payment',
+      title: pay ? 'Edit payment' : 'Add a payment', more: 'Vendor, how it is paid, notes, receipt photos',
       fields: [
-        { key: 'itemId', label: 'Budget item', type: 'select', value: p.itemId, options: options, help: 'Paid amounts count toward this item in the budget.' },
-        { key: 'vendorId', label: 'Vendor', type: 'select', value: first && first.vendorId || '', options: App.vendorOptions() },
-        { key: 'newVendor', label: 'New vendor name', caps: 'words', show: function (v) { return v.vendorId === '+new'; } },
+        { key: 'itemId', label: 'Budget item', type: 'select', value: p.itemId, options: options },
         { key: 'kind', label: 'Type', type: 'select', value: p.kind, options: Object.keys(Calc.KIND_LABEL).map(function (k) { return { value: k, label: Calc.KIND_LABEL[k] }; }) },
         { key: 'amount', label: 'Amount', type: 'money', value: p.amount, required: true },
         { key: 'due', label: 'Due date', type: 'date', value: p.due },
         { type: 'live' },
         { key: 'paid', label: 'This has been paid', type: 'check', value: !!p.paidOn },
         { key: 'paidOn', label: 'Paid on', type: 'date', value: p.paidOn || App.today(), show: function (v) { return v.paid; } },
-        { key: 'payerId', label: 'Paid by', type: 'select', value: p.payerId || (!pay && first && first.split.length === 1 ? first.split[0].payerId : ''), options: [{ value: '', label: 'Not recorded' }].concat(S.payers.map(function (x) { return { value: x.id, label: x.name }; })), show: function () { return S.payers.length > 0; } },
-        { key: 'method', label: 'How it is paid', value: p.method, placeholder: 'Card, check, transfer' },
-        { key: 'notes', label: 'Notes', type: 'textarea', value: p.notes, rows: 2 },
-        { key: 'kept', type: 'node', make: function () { return p.photos && p.photos.length ? [h('p', { class: 'label' }, 'Receipts and invoices'), App.thumbs('payments', p.id)] : null; }, show: function () { return !!(p.photos && p.photos.length); } },
-        { key: 'files', label: p.photos && p.photos.length ? 'Add more photos' : 'Photo of the receipt or invoice', type: 'file', accept: 'image/*', multiple: true, help: 'Kept on this device and in your backups.', show: function () { return !App.noPhotos; } }
+        { key: 'vendorId', more: true, label: 'Vendor', type: 'select', value: first && first.vendorId || '', options: App.vendorOptions() },
+        { key: 'newVendor', more: true, label: 'New vendor name', caps: 'words', show: function (v) { return v.vendorId === '+new'; } },
+        { key: 'payerId', more: true, label: 'Paid by', type: 'select', value: p.payerId || (!pay && first && first.split.length === 1 ? first.split[0].payerId : ''), options: [{ value: '', label: 'Not recorded' }].concat(S.payers.map(function (x) { return { value: x.id, label: x.name }; })), show: function () { return S.payers.length > 0; } },
+        { key: 'method', more: true, label: 'How it is paid', value: p.method, placeholder: 'Card, check, transfer' },
+        { key: 'notes', more: true, label: 'Notes', type: 'textarea', value: p.notes, rows: 2 },
+        { key: 'kept', more: true, type: 'node', make: function () { return p.photos && p.photos.length ? [h('p', { class: 'label' }, 'Receipts and invoices'), App.thumbs('payments', p.id)] : null; }, show: function () { return !!(p.photos && p.photos.length); } },
+        { key: 'files', more: true, label: p.photos && p.photos.length ? 'Add more photos' : 'Photo of the receipt or invoice', type: 'file', accept: 'image/*', multiple: true, help: 'Kept on this device and in your backups.', show: function () { return !App.noPhotos; } }
       ],
       live: function (v) {
         var it = Calc.find(S.items, v.itemId);
@@ -624,14 +638,15 @@
     var x = v || { name: '', service: '', status: 'considering', contact: '', phone: '', email: '', website: '', included: '', contract: '', signed: false, quote: null, quoteBasis: 'fixed' }, jobs = [];
     App.S.vendors.map(function (y) { return y.service; }).concat(['Venue', 'Catering', 'Photography', 'Video', 'Music', 'Flowers', 'Cake', 'Hair and makeup', 'Officiant', 'Transport', 'Rentals', 'Invitations']).forEach(function (n) { if (n && jobs.indexOf(n) < 0) jobs.push(n); });
     UI.form({
-      title: v ? 'Edit vendor' : 'Add a vendor', focus: v ? null : 'name',
+      title: v ? 'Edit vendor' : 'Add a vendor', focus: v ? null : 'name', more: 'Quote, contact, email, website, contract',
       fields: [
-        { key: 'name', label: 'Business name', value: x.name, required: true, caps: 'words' }, { key: 'service', label: 'What they do', value: x.service, caps: 'sentences', placeholder: 'Photography, music, flowers', suggest: jobs, help: 'Use the same words for vendors you are choosing between. Their quotes then line up under Compare quotes.' },
+        { key: 'name', label: 'Business name', value: x.name, required: true, caps: 'words' }, { key: 'service', label: 'What they do', value: x.service, caps: 'sentences', placeholder: 'Photography, music, flowers', suggest: jobs },
         { key: 'status', label: 'Status', type: 'select', value: x.status, options: Object.keys(STATUS).map(function (k) { return { value: k, label: STATUS[k] }; }) },
-        { key: 'quote', label: 'Their quote', type: 'money', value: x.quote, help: 'Include tax and service. It stays out of the budget until you choose them.' }, { key: 'quoteBasis', label: 'The quote is', type: 'select', value: x.quoteBasis, options: [{ value: 'fixed', label: 'One total' }, { value: 'guest', label: 'For each guest' }], show: function (n) { return n.quote !== null; } },
-        { key: 'contact', label: 'Contact person', value: x.contact, caps: 'words' }, { key: 'phone', label: 'Phone', type: 'tel', value: x.phone }, { key: 'email', label: 'Email', type: 'email', value: x.email }, { key: 'website', label: 'Website', type: 'url', value: x.website },
-        { key: 'included', label: 'What is included', type: 'textarea', value: x.included, rows: 4 }, { key: 'contract', label: 'Contract notes', type: 'textarea', value: x.contract, rows: 4, help: 'Cancellation terms, overtime, arrival time, what is not covered.' },
-        { key: 'signed', label: 'Contract signed', type: 'check', value: x.signed }
+        { key: 'phone', label: 'Phone', type: 'tel', value: x.phone },
+        { key: 'quote', more: true, label: 'Their quote', type: 'money', value: x.quote, help: 'Include tax and service. It stays out of the budget until you choose them. Vendors with the same words under “What they do” line up under Compare quotes.' }, { key: 'quoteBasis', more: true, label: 'The quote is', type: 'select', value: x.quoteBasis, options: [{ value: 'fixed', label: 'One total' }, { value: 'guest', label: 'For each guest' }], show: function (n) { return n.quote !== null; } },
+        { key: 'contact', more: true, label: 'Contact person', value: x.contact, caps: 'words' }, { key: 'email', more: true, label: 'Email', type: 'email', value: x.email }, { key: 'website', more: true, label: 'Website', type: 'url', value: x.website },
+        { key: 'included', more: true, label: 'What is included', type: 'textarea', value: x.included, rows: 4 }, { key: 'contract', more: true, label: 'Contract notes', type: 'textarea', value: x.contract, rows: 4, help: 'Cancellation terms, overtime, arrival time, what is not covered.' },
+        { key: 'signed', more: true, label: 'Contract signed', type: 'check', value: x.signed }
       ],
       onSubmit: function (n) { App.change(function (S) { if (v) Object.assign(Calc.find(S.vendors, v.id), n); else S.vendors.push(Object.assign({ id: Store.uid(), photos: [] }, n)); }, 'Vendor saved'); },
       remove: v ? { run: function (close) { close(); App.change(function (S) { S.tips.forEach(function (t) { if (t.vendorId === v.id) { if (t.baseMode === 'vendor') t.base = Calc.tipBase(t, S); t.baseMode = 'custom'; t.vendorId = null; } }); App.remove(S.vendors, v.id); S.appointments.forEach(function (a) { if (a.vendorId === v.id) a.vendorId = null; }); S.items.forEach(function (i) { if (i.vendorId === v.id) i.vendorId = null; }); }, v.name + ' deleted. Its costs and payments stay in the budget.', true); } } : null

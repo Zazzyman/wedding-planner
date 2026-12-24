@@ -35,10 +35,10 @@
       var q = App.ui.search.trim().toLowerCase(), f = App.ui.filter;
       var list = S.households.map(function (x) {
         var all = members(S, x.id), people = f === 'yes' || f === 'no' || f === 'awaiting' ? all.filter(function (g) { return g.rsvp === f; }) : all;
-        var hit = !q || x.name.toLowerCase().indexOf(q) >= 0;
+        var hit = !q || x.name.toLowerCase().indexOf(q) >= 0, named = !!q && all.some(function (g) { return g.name.toLowerCase().indexOf(q) >= 0; });
         if (!hit) people = people.filter(function (g) { return g.name.toLowerCase().indexOf(q) >= 0; });
         var keep = (hit || people.length) && (f === 'all' ? true : f === 'noinvite' ? !x.inviteSent : f === 'noaddress' ? !x.address.trim() : f === 'thanks' ? x.gifts.some(function (g) { return !g.thanked; }) : people.length > 0);
-        return keep ? { house: x, people: people } : null;
+        return keep ? { house: x, people: people, all: all, named: named } : null;
       }).filter(Boolean);
       results.replaceChildren();
       UI.add(results, list.length ? list.map(householdBlock) : [h('p', { class: 'empty' }, 'No one matches.')]);
@@ -46,12 +46,13 @@
     draw();
     return [
       h('section', { class: 'block' }, h('div', { class: 'stats' }, [[c.invited, 'invited'], [c.yes, 'attending'], [c.awaiting, 'awaiting'], [c.no, 'declined']].map(function (x) { return h('div', null, h('b', null, x[0]), h('span', null, x[1])); })),
-        h('p', { class: 'muted small' }, 'Invitations sent: ' + sent + ' of ' + S.households.length + ' households. ' + (gifts ? App.plural(gifts, 'gift') + ', ' + App.plural(due, 'thank-you note') + ' to send.' : 'No gifts recorded.')), replyLine(c)),
+        h('p', { class: 'muted small' }, 'Invitations sent: ' + sent + ' of ' + S.households.length + ' households.' + (gifts ? ' ' + App.plural(gifts, 'gift') + ', ' + App.plural(due, 'thank-you note') + ' to send.' : '')), replyLine(c)),
       search,
       h('div', { class: 'filters', role: 'group', 'aria-label': 'Show' }, FILTERS.map(function (f) { return h('button', { type: 'button', class: 'chip', 'aria-pressed': App.ui.filter === f[0] ? 'true' : 'false', 'data-key': 'gf-' + f[0], onclick: function () { App.ui.filter = f[0]; App.render(); } }, f[1]); })),
       results,
-      h('div', { class: 'actions' }, btn('Paste a whole list', pasteForm, '', 'paste'), btn('Export guests to CSV', function () { App.exportCSV('guests'); }), btn('Export addresses to CSV', function () { App.exportCSV('addresses'); })),
-      h('p', { class: 'muted small' }, 'The address file has one row for each household, ready for printing envelope labels.')
+      h('section', { class: 'block folds' }, App.fold('guest-files', 'Paste or export a list', [
+        h('div', { class: 'actions' }, btn('Paste a whole list', pasteForm, '', 'paste'), btn('Export guests to CSV', function () { App.exportCSV('guests'); }), btn('Export addresses to CSV', function () { App.exportCSV('addresses'); })),
+        h('p', { class: 'muted small' }, 'The address file has one row for each household, ready for printing envelope labels.')]))
     ];
   }
 
@@ -114,11 +115,24 @@
     var note = [g.plusOne && g.name ? 'plus-one' : '', g.meal, g.allergies ? 'Allergies: ' + g.allergies : ''].filter(Boolean).join(' · ');
     return h('li', { class: 'row' }, h('button', { type: 'button', class: 'main', 'data-key': 'g-' + g.id, onclick: function () { personForm(g); } }, h('b', null, g.name || (g.plusOne ? 'Plus-one' : 'Name to come')), note ? h('span', null, note) : null), rsvpSelect(g));
   }
+  // One word, or one short count, for how a whole household has answered.
+  function replies(list) {
+    var n = list.length, yes = list.filter(function (g) { return g.rsvp === 'yes'; }).length, no = list.filter(function (g) { return g.rsvp === 'no'; }).length;
+    if (!n) return null;
+    if (yes === n) return h('span', { class: 'tag yes' }, RSVP.yes);
+    if (no === n) return h('span', { class: 'tag quiet' }, RSVP.no);
+    return h('span', { class: 'tag quiet' }, yes + no === 0 ? RSVP.awaiting : yes + no === n ? yes + ' of ' + n + ' attending' : (yes + no) + ' of ' + n + ' replied');
+  }
+  // Name, count and reply. A tap opens the people, and searching for someone opens their household.
   function householdBlock(x) {
-    var S = App.S, hh = x.house, due = hh.gifts.filter(function (g) { return !g.thanked; }).length;
-    return h('section', { class: 'block' }, h('div', { class: 'block-head' }, h('h2', null, hh.name), btn('Open', function () { householdSheet(hh.id); }, 'quiet', 'hh-' + hh.id)),
-      h('p', null, h('span', { class: 'tag' }, hh.inviteSent ? 'Invite sent' : 'Invite not sent'), due ? [' ', h('span', { class: 'tag late' }, App.plural(due, 'thank-you') + ' due')] : hh.gifts.length ? [' ', h('span', { class: 'tag' }, 'Thanked')] : null),
-      x.people.length ? h('ul', { class: 'rows' }, x.people.map(personRow)) : h('p', { class: 'empty' }, members(S, hh.id).length ? 'No one here matches.' : 'No guests in this household yet.'));
+    var hh = x.house, due = hh.gifts.filter(function (g) { return !g.thanked; }).length, key = 'hh-' + hh.id, open = App.ui.open[key] === undefined ? x.named : App.ui.open[key];
+    return h('section', { class: 'block cat' },
+      h('button', { type: 'button', class: 'row', 'aria-expanded': open ? 'true' : 'false', 'data-key': key, onclick: function () { if (open === x.named) App.ui.open[key] = !open; else delete App.ui.open[key]; App.render(); } },
+        h('span', { class: 'main' }, h('b', null, hh.name), h('span', null, x.all.length ? App.plural(x.all.length, 'guest') : 'No guests yet')), replies(x.all), UI.icon('chevron', 'chev')),
+      open ? h('div', { class: 'inside' },
+        x.people.length ? h('ul', { class: 'rows' }, x.people.map(personRow)) : h('p', { class: 'empty' }, x.all.length ? 'No one here matches.' : 'No guests in this household yet.'),
+        h('p', { class: 'tags' }, h('span', { class: 'tag' }, hh.inviteSent ? 'Invite sent' : 'Invite not sent'), due ? h('span', { class: 'tag late' }, App.plural(due, 'thank-you') + ' due') : hh.gifts.length ? h('span', { class: 'tag' }, 'Thanked') : null),
+        btn('Address, gifts and more', function () { householdSheet(hh.id); }, 'quiet', 'hs-' + hh.id)) : null);
   }
 
   function householdSheet(id) {
@@ -145,13 +159,13 @@
 
   function householdForm(x) {
     UI.form({
-      title: x ? 'Edit household' : 'Add a household', focus: x ? null : 'name',
+      title: x ? 'Edit household' : 'Add a household', focus: x ? null : 'name', more: 'Invitation, mailing address, notes',
       fields: [
         { key: 'name', label: 'Household name', value: x ? x.name : '', required: true, caps: 'words' }
       ].concat(x ? [] : [
         { key: 'people', label: 'Guests, one name per line', type: 'textarea', rows: 4, caps: 'words' }, { key: 'plus', label: 'Add a plus-one', type: 'check' }
       ], [
-        { key: 'inviteSent', label: 'Invitation sent', type: 'check', value: x && x.inviteSent }, { key: 'address', label: 'Mailing address', type: 'textarea', rows: 3, value: x ? x.address : '' }, { key: 'notes', label: 'Notes', type: 'textarea', rows: 2, value: x ? x.notes : '' }
+        { key: 'inviteSent', more: !x, label: 'Invitation sent', type: 'check', value: x && x.inviteSent }, { key: 'address', more: !x, label: 'Mailing address', type: 'textarea', rows: 3, value: x ? x.address : '' }, { key: 'notes', more: !x, label: 'Notes', type: 'textarea', rows: 2, value: x ? x.notes : '' }
       ]),
       onSubmit: function (v) {
         App.change(function (S) {
