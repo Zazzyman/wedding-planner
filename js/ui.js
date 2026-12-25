@@ -109,6 +109,7 @@
       body.replaceChildren(); add(body, [content]); d.scrollTop = top;
     } };
     var api = { close: function () { d.close(); }, redraw: entry.draw };
+    entry.close = api.close;
     d.addEventListener('close', function () { live = live.filter(function (x) { return x !== entry; }); closed(d); if (onclose) onclose(); refocus(); });
     doc.body.appendChild(d); live.push(entry); remember(); d.showModal(); entry.draw();
     return api;
@@ -121,6 +122,8 @@
     function end(e) { if (from === null) return; from = null; d.classList.remove('pulling'); if (e.type === 'pointerup' && by > 90) d.close(); else d.style.transform = ''; }
     bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end);
   }
+  // Going to another page, or back, leaves an open sheet behind. A form stays, so what was typed is not lost.
+  function closeSheets() { live.slice().reverse().forEach(function (x) { x.close(); }); }
   function redrawSheets() { live.slice().forEach(function (x) { x.draw(); }); }
 
   // Buttons are rebuilt on every change, so focus is handed back by name.
@@ -169,7 +172,7 @@
         input = h('input', { type: 'checkbox', id: id, checked: !!f.value });
         wrap = h('div', null, h('label', { class: 'check', for: id }, input, h('span', null, f.label)), f.help ? h('p', { class: 'help muted small', id: helpId }, f.help) : null);
       } else {
-        if (f.type === 'textarea') input = h('textarea', Object.assign(common, { rows: f.rows || 3 }));
+        if (f.type === 'textarea') input = h('textarea', Object.assign(common, { rows: f.rows || 3, maxlength: root.Store.LONGEST }));
         else if (f.type === 'select') {
           input = h('select', common);
           f.options.forEach(function (o) {
@@ -179,7 +182,7 @@
         } else {
           var t = { money: 'text', percent: 'text', count: 'text' }[f.type] || f.type || 'text';
           input = h('input', Object.assign(common, { type: t, accept: f.accept, multiple: f.multiple, inputmode: { money: 'decimal', percent: 'decimal', count: 'numeric' }[f.type],
-            autocapitalize: f.type === 'email' || f.type === 'url' ? 'none' : f.caps || null, maxlength: f.type === 'money' ? 18 : null }));
+            autocapitalize: f.type === 'email' || f.type === 'url' ? 'none' : f.caps || null, maxlength: f.type === 'money' ? 18 : f.type === 'url' ? 2000 : /^(text|email|tel|search)$/.test(t) ? 500 : null }));
         }
         input.value = shown(f, f.value);
         wrap = h('div', { class: 'field' + (f.type === 'money' ? ' money' : '') }, h('label', { for: id }, f.label), input, f.help ? h('p', { class: 'help', id: helpId }, f.help) : null, err);
@@ -209,7 +212,11 @@
         if (v === '') return { value: null };
         return /^\d{1,5}$/.test(v) ? { value: Number(v) } : { value: null, error: 'Enter a whole number.' };
       }
-      if (f.type === 'date') return input.validity && input.validity.badInput ? { value: null, error: 'Enter a full date.' } : { value: Calc.isDate(v) ? v : null };
+      if (f.type === 'date') {
+        if (input.validity && input.validity.badInput) return { value: null, error: 'Enter a full date.' };
+        // On a computer, typing 27 for the year makes it the year 27.
+        return v && (v < '2000' || v >= '2100') ? { value: null, error: 'Check the year. It needs four digits, like 2027.' } : { value: Calc.isDate(v) ? v : null };
+      }
       if (f.type === 'select') return { value: v };
       v = v.trim();
       return f.required && !v ? { value: v, error: f.required === true ? 'This is needed.' : f.required } : { value: v };
@@ -250,7 +257,12 @@
     d = h('dialog', { 'aria-labelledby': 'form-' + n }, h('form', { novalidate: true, onsubmit: submit }, h('div', { class: 'sheet-head' }, title, btn('Cancel', function () { d.close(); }, 'quiet')), body,
       h('div', { class: 'sheet-foot' }, spec.remove ? btn(spec.remove.label || 'Delete', function () { spec.remove.run(function () { d.close(); }); }, 'danger') : null, h('button', { type: 'submit', class: 'btn primary' }, spec.submit || 'Save'))));
     d.addEventListener('close', function () { closed(d); refocus(); });
-    doc.body.appendChild(d); refresh(); remember(); d.showModal();
+    // The Escape key and the back gesture are easy to hit by accident, so they ask before typing is thrown away. Cancel does not.
+    d.addEventListener('cancel', function (e) {
+      if (e.target !== d || JSON.stringify(read().values) === before) return;
+      e.preventDefault(); ask({ title: 'Leave without saving?', body: 'What you changed here has not been saved.', no: 'Keep editing', yes: 'Leave', run: function () { d.close(); } });
+    });
+    doc.body.appendChild(d); refresh(); var before = JSON.stringify(read().values); remember(); d.showModal();
     // Leave the keyboard down when editing; bring it up when there is something new to type.
     if (spec.focus && controls[spec.focus]) controls[spec.focus].input.focus(); else { title.tabIndex = -1; title.focus(); title.style.outline = 'none'; }
   }
@@ -278,5 +290,5 @@
     }
   }
 
-  root.UI = { h: h, add: add, svg: svg, icon: icon, btn: btn, toast: toast, hideToast: hideToast, sheet: sheet, redrawSheets: redrawSheets, ask: ask, form: form, saveFile: saveFile, isTouch: isTouch };
+  root.UI = { h: h, add: add, svg: svg, icon: icon, btn: btn, toast: toast, hideToast: hideToast, sheet: sheet, closeSheets: closeSheets, redrawSheets: redrawSheets, ask: ask, form: form, saveFile: saveFile, isTouch: isTouch };
 })(window);

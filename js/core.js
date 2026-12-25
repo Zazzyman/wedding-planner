@@ -54,7 +54,11 @@
   App.change = function (fn, message, undo) {
     var before = JSON.stringify(App.S);
     UI.hideToast();
-    fn(App.S);
+    try { fn(App.S); } catch (e) {
+      // What was being edited is gone, most likely deleted in another window. The plan stays exactly as it was.
+      root.console.error(e); App.S = JSON.parse(before); App.render();
+      return UI.toast('Nothing was saved. This may have been deleted in another window.');
+    }
     Calc.syncTips(App.S);
     App.S.updatedAt = new Date().toISOString();
     App.S.changesSinceBackup++;
@@ -87,7 +91,7 @@
 
   function route() {
     var p = root.location.hash.replace(/^#\/?/, '').split('/');
-    return { page: App.views[p[0]] ? p[0] : 'home', part: p[1] || '' };
+    return { page: Object.prototype.hasOwnProperty.call(App.views, p[0]) ? p[0] : 'home', part: p[1] || '' };
   }
   App.route = route;
 
@@ -158,17 +162,27 @@
     }));
   };
   // Total, spent and left, then one line saying what is still to pay. Total minus spent is always left.
-  App.totals = function (b) {
-    var t = b.total, left = t.planned - t.paid, spent = h('i', { class: 'paid' }), m = App.money, over = t.difference < 0;
+  // Until something is planned, the most she wants to spend stands in for the total. `quiet` leaves out what is still missing.
+  App.totals = function (b, quiet) {
+    var t = b.total, m = App.money, limit = !b.items.planned && b.limit.amount !== null, total = limit ? b.limit.amount : t.planned;
+    var left = total - t.paid, free = total - t.expected, over = total > 0 && free < 0, spent = h('i', { class: 'paid' }), missing = App.missing(b), say = '';
     function big(label, c, cls) { return h('div', null, h('dt', null, label), h('dd', { class: 'display ' + (cls || '') }, m(c).replace(/\.00$/, ''))); }
-    spent.style.width = Math.max(0, Math.min(1, t.paid / Math.max(t.planned, 1))) * 100 + '%';
-    var end = t.difference > 0 ? ', which leaves ' + m(t.difference) + ' free.' : over ? ', which goes ' + m(-t.difference) + ' over budget.' : ', right on budget.';
-    var say = t.owed > 0 ? 'Still to pay: ' + m(t.owed) + end : t.owed < 0 ? 'You have paid ' + m(-t.owed) + ' more than the expected cost.' : t.expected > 0 ? 'Everything is paid' + (over ? ', ' + m(-t.difference) + ' over budget.' : '.') : '';
-    var long = [t.planned, t.paid, left].some(function (c) { return c % 100 || Math.abs(c) >= 100000000; });
-    return [h('dl', { class: 'trio' + (long ? ' long' : '') }, big('Total budget', t.planned), big('Spent', t.paid), big(left < 0 ? 'Over by' : 'Left', Math.abs(left), left < 0 ? 'over' : '')),
-      h('div', { class: 'bar', role: 'img', 'aria-label': 'Spent ' + m(t.paid) + ' of a total budget of ' + m(t.planned) }, t.paid > 0 ? spent : null),
-      say ? h('p', { class: 'small ' + (over || t.owed < 0 ? 'over' : 'muted') }, say) : null,
+    spent.style.width = Math.max(0, Math.min(1, t.paid / Math.max(total, 1))) * 100 + '%';
+    var past = m(-free) + (limit ? ' past your limit.' : ' over budget.'), end = !total ? '.' : free > 0 ? ', which leaves ' + m(free) + ' free.' : over ? ', which goes ' + past : ', right on budget.';
+    if (missing) say = quiet ? '' : missing;
+    else if (t.owed > 0) say = 'Still to pay: ' + m(t.owed) + end;
+    else if (t.owed < 0) say = 'You have paid ' + m(-t.owed) + ' more than the expected cost.';
+    else if (t.expected > 0) say = 'Everything is paid' + (over ? ', ' + past : '.');
+    var long = [total, t.paid, left].some(function (c) { return c % 100 || Math.abs(c) >= 100000000; });
+    return [h('dl', { class: 'trio' + (long ? ' long' : '') }, big(limit ? 'Your limit' : 'Total budget', total || null), big('Spent', t.paid), !total ? big('Left', null) : big(left < 0 ? 'Over by' : 'Left', Math.abs(left), left < 0 ? 'over' : '')),
+      h('div', { class: 'bar', role: 'img', 'aria-label': 'Spent ' + m(t.paid) + (total ? ' of ' + (limit ? 'a limit' : 'a total budget') + ' of ' + m(total) : '') }, t.paid > 0 && total ? spent : null),
+      say ? h('p', { class: 'small ' + (!missing && (over || t.owed < 0) ? 'over' : 'muted') }, say) : null,
       b.limit.amount !== null && b.limit.left < 0 ? h('p', { class: 'small over' }, 'The plan is ' + m(-b.limit.left) + ' past the most you want to spend.') : null];
+  };
+  // What has to be entered before the totals mean anything, or nothing.
+  App.missing = function (b) {
+    var p = b.gaps.price, names = p.slice(0, 2).map(function (i) { return i.name; }).concat(p.length > 2 ? p.length - 2 + ' more' : []).join(p.length > 2 ? ', ' : ' and ');
+    return b.gaps.count ? 'Some items are priced per guest. Set how many guests you expect, and they will be added up.' : p.length ? 'No price yet for ' + names + '. Add it to see what is still to pay.' : '';
   };
   // A folded section. Every change redraws the page, so which ones are open is remembered here until the planner closes.
   App.fold = function (key, label, kids, note, open) {
@@ -185,12 +199,15 @@
   // Run inside App.change: turns the vendor choice in a form into a vendor id.
   App.vendorFrom = function (S, values) {
     if (values.vendorId !== '+new') return values.vendorId || null;
+    var known = Calc.named(S.vendors, values.newVendor);
+    if (known) return known.id;
     var v = { id: Store.uid(), name: values.newVendor, service: '', status: 'considering', contact: '', phone: '', email: '', website: '', included: '', contract: '', signed: false, quote: null, quoteBasis: 'fixed', photos: [] };
     S.vendors.push(v); return v.id;
   };
   // Only ordinary web addresses become links, so a pasted "javascript:" address does nothing.
   App.webLink = function (u) { return /^https?:\/\//i.test(u) ? u : /^[\w-]+(\.[\w-]+)+([/?#].*)?$/.test(u) ? 'https://' + u : null; };
   App.outLink = function (url, label, cls) { return h('a', { class: cls || null, href: url, target: '_blank', rel: 'noopener noreferrer' }, label); };
+  App.tel = function (phone) { return 'tel:' + Calc.dial(phone); };
   App.canShareText = function () { return UI.isTouch() && !!root.navigator.share; };
   App.shareText = function (title, text, plan) {
     var n = root.navigator, b = plan || 'Nothing was shared.';

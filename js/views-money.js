@@ -24,7 +24,7 @@
 
   function totalsBlock(b) {
     var t = b.total, ct = b.contingency, lim = b.limit;
-    return h('section', { class: 'block' }, h('h2', { class: 'sr' }, 'Totals'), App.totals(b), App.fold('budget-details', 'Details', [
+    return h('section', { class: 'block' }, h('h2', { class: 'sr' }, 'Totals'), App.totals(b, true), App.fold('budget-details', 'Details', [
       App.ledger([
         ['Planned items', money(b.items.planned)],
         [contingencyName(), money(ct.amount)],
@@ -32,7 +32,7 @@
         lim.amount === null ? null : ['Most you want to spend', money(lim.amount), 'gap'],
         lim.amount === null ? null : [lim.left < 0 ? 'Planned past your limit' : 'Room under your limit', money(lim.left), '', lim.left < 0 ? 'over' : ''],
         ['Expected cost', money(t.expected), 'gap'],
-        [t.difference < 0 ? 'Over budget' : 'Under budget', money(t.difference), '', t.difference < 0 ? 'over' : ''],
+        t.planned ? [t.difference < 0 ? 'Over budget' : 'Under budget', money(t.difference), '', t.difference < 0 ? 'over' : ''] : null,
         ['Paid so far', money(t.paid), 'gap'], ['Still owed', money(t.owed), '', t.owed < 0 ? 'over' : '']
       ]),
       ct.overrun > 0 ? h('p', { class: 'small' }, 'Items are ' + money(ct.overrun) + ' over plan in total. ' +
@@ -41,11 +41,11 @@
   }
 
   function warnings(b) {
-    var list = [], S = App.S;
-    if (S.items.some(function (i) { return i.basis === 'guest' && i.planned !== null; }) && S.settings.plannedGuests === null) {
-      list.push(h('div', { class: 'notice strong' }, h('p', null, 'Some items are priced per guest, but there is no planned guest count yet. Their plan counts as zero until you set one.'), h('div', { class: 'actions' }, btn('Set planned guest count', App.headcountForm))));
+    var list = [], price = b.gaps.price;
+    if (b.gaps.count || price.length) {
+      list.push(h('div', { class: 'notice' }, h('p', null, App.missing(b)), h('div', { class: 'actions' }, b.gaps.count ? btn('Set the guest count', App.headcountForm, 'primary', 'gap-count') : btn('Add the price' + (price.length > 1 ? ' for ' + price[0].name : ''), function () { App.itemForm(price[0]); }, 'primary', 'gap-price'))));
     }
-    var over = b.rows.filter(function (r) { return r.fig.unscheduled < 0; });
+    var over = b.rows.filter(function (r) { return r.fig.unscheduled < 0 && r.fig.basis !== 'none'; });
     if (over.length) {
       list.push(h('div', { class: 'notice strong' }, h('p', null, 'Payments add up to more than the expected cost for: ' + over.map(function (r) { return r.item.name + ' (by ' + money(-r.fig.unscheduled) + ')'; }).join(', ') + '. Check the quote or the final bill.')));
     }
@@ -79,6 +79,7 @@
 
   // What it costs, what is paid and what is owed. The rest of the figures wait under Details.
   function mainFigures(f) {
+    if (f.basis === 'none') return h('dl', { class: 'figs' }, App.fig('Expected cost', '–', 'no price yet'), App.fig('Paid', money(f.paid)), App.fig('Still owed', '–'));
     return h('dl', { class: 'figs' }, App.fig('Expected cost', money(f.expected)), App.fig('Paid', money(f.paid)), App.fig('Still owed', money(f.owed), f.owed < 0 ? 'overpaid' : null, f.owed < 0 ? 'over' : ''));
   }
   function figures(f, withNotes) {
@@ -96,8 +97,8 @@
     var shown = Object.assign({}, t, { quoted: t.quotedItems ? t.quoted : null, actual: t.actualItems ? t.actual : null });
     return h('section', { class: 'block cat' },
       h('button', { type: 'button', class: 'row', 'aria-expanded': open ? 'true' : 'false', 'data-key': 'cat-' + id, onclick: function () { App.ui.open[id] = !open; App.render(); } },
-        h('span', { class: 'main' }, h('b', null, c.category.name), h('span', null, App.plural(t.items, 'item') + (t.expected > 0 ? ' · ' + (t.paid >= t.expected ? 'paid' : Math.max(0, Math.floor(t.paid / t.expected * 100)) + '% paid') : ''))),
-        h('span', { class: 'end num' }, money(t.expected), t.difference === 0 ? null : h('span', { class: t.difference < 0 ? 'over' : '' }, money(Math.abs(t.difference)) + (t.difference < 0 ? ' over' : ' under'))), UI.icon('chevron', 'chev')),
+        h('span', { class: 'main' }, h('b', null, c.category.name), h('span', null, App.plural(t.items, 'item') + (t.expected > 0 ? ' · ' + (t.paid >= t.expected ? 'paid' : Math.max(0, Math.floor(t.paid / t.expected * 100)) + '% paid') : t.paid > 0 ? ' · ' + money(t.paid) + ' paid' : ''))),
+        h('span', { class: 'end num' }, c.rows.every(function (r) { return r.fig.basis === 'none'; }) ? 'No price yet' : money(t.expected), t.difference === 0 || !t.planned ? null : h('span', { class: t.difference < 0 ? 'over' : '' }, money(Math.abs(t.difference)) + (t.difference < 0 ? ' over' : ' under'))), UI.icon('chevron', 'chev')),
       open ? h('div', { class: 'inside' },
         h('ul', { class: 'rows' }, c.rows.map(function (r) { return h('li', null, itemRow(r)); })),
         btn('Add item to ' + c.category.name, function () { App.itemForm(null, id); }, 'quiet', 'add-' + id),
@@ -106,10 +107,11 @@
 
   function itemRow(r) {
     var S = App.S, f = r.fig, v = Calc.nameOf(S.vendors, r.item.vendorId);
-    var note = [v, r.item.basis === 'guest' ? 'per guest' : '', f.basis === 'none' ? 'no amounts yet' : f.basis === 'actual' ? 'final bill' : f.basis === 'quoted' ? 'quoted' : 'planned only'].filter(Boolean).join(' · ');
+    var note = [v, r.item.basis === 'guest' ? 'per guest' : '', f.basis === 'none' ? 'no price yet' : f.basis === 'actual' ? 'final bill' : f.basis === 'quoted' ? 'quoted' : 'planned only'].filter(Boolean).join(' · ');
     return h('button', { type: 'button', class: 'row', 'data-key': 'item-' + r.item.id, onclick: function () { App.itemSheet(r.item.id); } },
       h('span', { class: 'main' }, h('b', null, r.item.name), h('span', null, note)),
-      h('span', { class: 'end num' }, money(f.expected), h('span', { class: f.owed < 0 ? 'over' : '' }, f.owed === 0 && f.paid > 0 ? 'paid in full' : money(f.owed) + ' owed')));
+      f.basis === 'none' ? h('span', { class: 'end num' }, '–', f.paid ? h('span', null, money(f.paid) + ' paid') : null) :
+        h('span', { class: 'end num' }, money(f.expected), h('span', { class: f.owed < 0 ? 'over' : '' }, f.owed === 0 && f.paid > 0 ? 'paid in full' : money(f.owed) + ' owed')));
   }
 
   function tableView(b) {
@@ -266,7 +268,7 @@
     UI.form({
       title: c ? 'Rename category' : 'Add a category', focus: 'name', fields: [{ key: 'name', label: 'Name', value: c ? c.name : '', required: true, caps: 'sentences', help: used ? 'To delete this category, move or delete its items first.' : null }],
       onSubmit: function (v) { App.change(function (S) { if (c) Calc.find(S.categories, c.id).name = v.name; else S.categories.push({ id: Store.uid(), name: v.name }); }); },
-      remove: c && !used ? { run: function (close) { close(); App.change(function (S) { App.remove(S.categories, c.id); }, c.name + ' deleted', true); } } : null
+      remove: c && !used && App.S.categories.length > 1 ? { run: function (close) { close(); App.change(function (S) { App.remove(S.categories, c.id); }, c.name + ' deleted', true); } } : null
     });
   }
 
@@ -284,7 +286,7 @@
         h('div', { class: 'actions' }, btn('Edit item', function () { App.itemForm(it); }, 'primary', 'edit-item'), isTips(it) ? h('a', { class: 'btn', href: '#/tips', onclick: function () { api.close(); } }, 'Open vendor tips') : btn('Add payment', function () { App.paymentForm(null, { itemId: id }); }, '', 'item-pay'), vendor ? btn('Open vendor', function () { App.vendorSheet(vendor.id); }) : null),
         h('h3', { class: 'section-title' }, 'Payments'),
         pays.length ? h('ul', { class: 'rows' }, pays.map(function (p) { return h('li', null, paymentRow(p, true)); })) : h('p', { class: 'empty' }, 'None yet.'),
-        f.unscheduled !== 0 && (pays.length || f.basis === 'quoted' || f.basis === 'actual') ? h('p', { class: 'small ' + (f.unscheduled < 0 ? 'over' : 'muted') }, f.unscheduled > 0 ? money(f.unscheduled) + ' has no payment scheduled yet.' : 'Payments are ' + money(-f.unscheduled) + ' more than the expected cost.') : null,
+        f.basis === 'none' ? (pays.length ? h('p', { class: 'small muted' }, 'Add the price under Edit item to see what is still owed.') : null) : f.unscheduled !== 0 && (pays.length || f.basis === 'quoted' || f.basis === 'actual') ? h('p', { class: 'small ' + (f.unscheduled < 0 ? 'over' : 'muted') }, f.unscheduled > 0 ? money(f.unscheduled) + ' has no payment scheduled yet.' : 'Payments are ' + money(-f.unscheduled) + ' more than the expected cost.') : null,
         App.fold('item-details', 'Details', [figures(f), perGuestLine(it, f) ? h('p', { class: 'small muted' }, perGuestLine(it, f)) : null], 'Planned, quoted, actual'));
     });
   };
@@ -365,7 +367,7 @@
       onSubmit: function (v) {
         var parts = shares(v);
         App.change(function (S) {
-          if (v.who === '+new') { var p = { id: Store.uid(), name: v.newPayer, contribution: null }; S.payers.push(p); parts = [{ payerId: p.id, bps: 10000 }]; }
+          if (v.who === '+new') { var p = Calc.named(S.payers, v.newPayer); if (!p) S.payers.push(p = { id: Store.uid(), name: v.newPayer, contribution: null }); parts = [{ payerId: p.id, bps: 10000 }]; }
           var next = { name: v.name, categoryId: v.categoryId, basis: v.basis, planned: v.planned, quoted: v.quoted, actual: v.actual, vendorId: App.vendorFrom(S, v), split: parts, notes: v.notes };
           if (v.basis === 'guest') S.settings.plannedGuests = v.plannedGuests;
           if (item) Object.assign(Calc.find(S.items, it.id), next); else S.items.push(Object.assign({ id: Store.uid() }, next));
@@ -470,12 +472,17 @@
       options.push({ group: c.name, options: S.items.filter(function (i) { return i.categoryId === c.id && (!isTips(i) || i.id === p.itemId); }).map(function (i) { return { value: i.id, label: i.name }; }).concat([{ value: '+new:' + c.id, label: 'New item in ' + c.name }]) });
     });
     var first = Calc.find(S.items, p.itemId);
+    // A payment for something with no price yet can bring the price with it. A full payment is the price.
+    function priceless(v) { var it = Calc.find(S.items, v.itemId); return !!v.itemId && (!it || (!isTips(it) && it.basis === 'fixed' && it.planned === null && it.quoted === null && it.actual === null)); }
+    function others(v) { return Calc.sum(S.payments.filter(function (x) { return x.itemId === v.itemId && x.id !== p.id; }), Calc.signed); }
+    function price(v) { return !priceless(v) ? null : v.kind === 'full' ? v.amount && v.amount + others(v) : v.cost; }
     UI.form({
       title: pay ? 'Edit payment' : 'Add a payment', more: 'Vendor, how it is paid, notes, receipt photos',
       fields: [
         { key: 'itemId', label: 'Budget item', type: 'select', value: p.itemId, options: options },
         { key: 'kind', label: 'Type', type: 'select', value: p.kind, options: Object.keys(Calc.KIND_LABEL).map(function (k) { return { value: k, label: Calc.KIND_LABEL[k] }; }) },
         { key: 'amount', label: 'Amount', type: 'money', value: p.amount, required: true },
+        { key: 'cost', label: 'Full price, if you know it', type: 'money', value: null, help: 'So the budget can show what is still to pay.', show: function (v) { return priceless(v) && v.kind !== 'full'; } },
         { key: 'due', label: 'Due date', type: 'date', value: p.due },
         { type: 'live' },
         { key: 'paid', label: 'This has been paid', type: 'check', value: !!p.paidOn },
@@ -489,12 +496,13 @@
         { key: 'files', more: true, label: p.photos && p.photos.length ? 'Add more photos' : 'Photo of the receipt or invoice', type: 'file', accept: 'image/*', multiple: true, help: 'Kept on this device and in your backups.', show: function () { return !App.noPhotos; } }
       ],
       live: function (v) {
-        var it = Calc.find(S.items, v.itemId);
-        if (!it) return [];
-        var f = Calc.itemFigures(it, S), others = Calc.sum(S.payments.filter(function (x) { return x.itemId === it.id && x.id !== p.id; }), Calc.signed);
-        if (f.basis === 'none') return ['This item has no planned or quoted cost yet. Add one in Budget so the balance is right.'];
-        var left = f.expected - others - Calc.signed({ kind: v.kind, amount: v.amount || 0 });
-        return ['Expected cost ' + money(f.expected) + '. Other payments ' + money(others) + '.', left < 0 ? 'With this one, payments are ' + money(-left) + ' more than the cost.' : left === 0 ? 'With this one, the whole cost is covered.' : 'After this one, ' + money(left) + ' still needs a payment.'];
+        var it = Calc.find(S.items, v.itemId), cost = price(v), rest = others(v), f = it && Calc.itemFigures(it, S);
+        if (priceless(v)) { if (!cost) return []; if (v.kind === 'full') return ['The price goes into the budget as ' + money(cost) + '.']; }
+        else if (!it) return [];
+        else if (f.basis === 'none') return ['This item has no planned or quoted cost yet. Add one in Budget so the balance is right.'];
+        else cost = f.expected;
+        var left = cost - rest - Calc.signed({ kind: v.kind, amount: v.amount || 0 });
+        return ['Expected cost ' + money(cost) + '.' + (rest ? ' Other payments ' + money(rest) + '.' : ''), left < 0 ? 'With this one, payments are ' + money(-left) + ' more than the cost.' : left === 0 ? 'With this one, the whole cost is covered.' : 'After this one, ' + money(left) + ' still needs a payment.'];
       },
       onChange: function (key, v, set) {
         if (key !== 'itemId') return;
@@ -511,7 +519,7 @@
         return e;
       },
       onSubmit: function (v) {
-        var id = pay ? p.id : Store.uid();
+        var id = pay ? p.id : Store.uid(), cost = price(v);
         App.change(function (S) {
           var vendor = App.vendorFrom(S, v), it = Calc.find(S.items, v.itemId);
           if (!it) {
@@ -520,6 +528,7 @@
             S.items.push(it);
           }
           it.vendorId = vendor;
+          if (cost) it.planned = cost;
           var next = { itemId: it.id, kind: v.kind, amount: v.amount, due: v.due, paidOn: v.paid ? v.paidOn : null, payerId: v.payerId || null, method: v.method, notes: v.notes };
           if (pay) Object.assign(Calc.find(S.payments, p.id), next); else S.payments.push(Object.assign({ id: id, tipId: null, photos: [] }, next));
         }, 'Payment saved');
@@ -544,7 +553,7 @@
       body: S.vendors.length ? [seg].concat(ORDER.map(function (st) {
         var list = S.vendors.filter(function (v) { return v.status === st; });
         return list.length ? h('section', { class: 'block' }, h('h2', null, STATUS[st]), h('ul', { class: 'rows' }, list.map(function (v) {
-          var owed = Calc.sum(S.items.filter(function (i) { return i.vendorId === v.id; }), function (i) { return Calc.itemFigures(i, S).owed; });
+          var owed = Calc.sum(S.items.filter(function (i) { return i.vendorId === v.id; }), function (i) { var f = Calc.itemFigures(i, S); return f.basis === 'none' ? 0 : f.owed; });
           var quote = owed ? null : Calc.quoteTotal(v, S), each = !owed && quote === null && v.quote !== null;
           return h('li', null, h('button', { type: 'button', class: 'row', 'data-key': 'v-' + v.id, onclick: function () { App.vendorSheet(v.id); } },
             h('span', { class: 'main' }, h('b', null, v.name), h('span', null, [v.service, v.signed ? 'contract signed' : ''].filter(Boolean).join(' · ') || 'No details yet')), h('span', { class: 'end num' }, owed ? [money(owed), h('span', null, owed < 0 ? 'overpaid' : 'owed')] : st !== 'done' && (quote !== null || each) ? [money(each ? v.quote : quote), h('span', null, each ? 'per guest' : 'quote')] : '')));
@@ -577,7 +586,8 @@
     S.categories.forEach(function (c) { options.push({ group: c.name, options: S.items.filter(function (i) { return i.categoryId === c.id && !isTips(i); }).map(function (i) { return { value: i.id, label: i.name }; }).concat([{ value: '+new:' + c.id, label: 'New item in ' + c.name }]) }); });
     var others = g.list.map(function (x) { return x.vendor; }).filter(function (o) { return o.id !== v.id && o.status !== 'passed'; });
     // A plan made as one total cannot turn into a price for each guest, or the other way round, so those become plain totals.
-    function fits(it) { return !it || it.basis === v.quoteBasis || (it.planned === null && it.quoted === null && it.actual === null); }
+    function blank(it) { return it.planned === null && it.quoted === null && it.actual === null; }
+    function fits(it) { return !it || it.basis === v.quoteBasis || blank(it); }
     UI.form({
       title: 'Choose ' + v.name, submit: 'Choose', fields: [
         { key: 'itemId', label: 'Put the quote on this budget item', type: 'select', value: near ? near.id : cat ? '+new:' + cat.id : '', options: options }, { type: 'live' },
@@ -587,6 +597,7 @@
         var it = Calc.find(S.items, x.itemId), total = money(Calc.quoteTotal(v, S)), out = [];
         if (v.quoteBasis === 'guest') out.push(fits(it) ? 'Quoted: ' + money(v.quote) + ' for each guest, ' + total + ' for ' + n + ' guests today.' : 'This item has one fixed plan, so the quote goes in as ' + total + ' for ' + n + ' guests. It will not move with the headcount.');
         else { out.push('Quoted: ' + total + '.'); if (!fits(it) && it.planned !== null) out.push('This item’s plan for each guest becomes one total, ' + money(Calc.itemFigures(it, S).planned) + '.'); }
+        if (!it || blank(it)) out.push('Your plan is set to the same amount.');
         if (it && it.actual !== null) out.push('This item already has a final bill, which stays the expected cost.');
         else if (it && it.quoted !== null) out.push('This replaces the quote already there.');
         return out;
@@ -599,6 +610,8 @@
           if (!x.itemId) return;
           if (!it) { it = { id: Store.uid(), name: g.service, categoryId: x.itemId.slice(5), vendorId: null, basis: v.quoteBasis, planned: null, quoted: null, actual: null, split: [], notes: '' }; S.items.push(it); }
           it.vendorId = v.id;
+          // With no plan to compare it with, the quote chosen is the plan.
+          if (blank(it)) it.planned = v.quote;
           if (fits(it)) { it.basis = v.quoteBasis; it.quoted = v.quote; }
           else if (v.quoteBasis === 'guest') it.quoted = Calc.quoteTotal(v, S);
           else { if (it.planned !== null) it.planned = Calc.itemFigures(it, S).planned; it.basis = 'fixed'; it.quoted = v.quote; }
@@ -617,7 +630,7 @@
       return h('div', null,
         h('p', null, h('span', { class: 'tag' }, STATUS[v.status]), ' ', v.signed ? h('span', { class: 'tag' }, 'Contract signed') : null),
         h('p', { class: 'muted' }, [v.service, v.contact].filter(Boolean).join(' · ')),
-        h('div', { class: 'actions' }, v.phone ? h('a', { class: 'btn', href: 'tel:' + v.phone.replace(/[^\d+*#,]/g, '') }, 'Call') : null, v.email ? h('a', { class: 'btn', href: 'mailto:' + encodeURIComponent(v.email).replace('%40', '@') }, 'Email') : null, web ? h('a', { class: 'btn', href: web, target: '_blank', rel: 'noopener noreferrer' }, 'Website') : null, btn('Edit vendor', function () { vendorForm(v); }, 'primary', 'edit-vendor')),
+        h('div', { class: 'actions' }, v.phone ? h('a', { class: 'btn', href: App.tel(v.phone) }, 'Call') : null, v.email ? h('a', { class: 'btn', href: 'mailto:' + encodeURIComponent(v.email).replace('%40', '@') }, 'Email') : null, web ? h('a', { class: 'btn', href: web, target: '_blank', rel: 'noopener noreferrer' }, 'Website') : null, btn('Edit vendor', function () { vendorForm(v); }, 'primary', 'edit-vendor')),
         v.quote === null ? null : h('p', null, 'Quoted ' + (v.quoteBasis !== 'guest' ? money(v.quote) : money(v.quote) + ' for each guest' + (Calc.quoteTotal(v, S) === null ? '' : ', or ' + money(Calc.quoteTotal(v, S)) + ' for ' + Calc.headcount(S).count)) + '.'),
         text('What is included', v.included), text('Contract notes', v.contract),
         h('h3', { class: 'section-title' }, 'Contract and other papers'), App.thumbs('vendors', id) || h('p', { class: 'empty' }, 'No photos yet.'), App.noPhotos ? null : h('div', { class: 'actions' }, btn('Add photos', function () { photosForm(id); }, '', 'v-photos')),

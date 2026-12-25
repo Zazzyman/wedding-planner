@@ -291,8 +291,10 @@
     });
     fields.push({ key: 'names', label: friends.length ? 'Anyone new, one name per line' : 'Who shared it, one name per line', type: 'textarea', rows: 3, caps: 'words', show: function (v) { return !custom(v); } }, { type: 'live' }, { key: 'notes', label: 'Notes', type: 'textarea', rows: 2, value: x.notes });
 
-    function names(v) { return v.names.split('\n').map(function (n) { return n.trim(); }).filter(Boolean); }
-    function chosen(v) { return friends.filter(function (f) { return custom(v) ? v['amt-' + f.id] > 0 : v['in-' + f.id]; }); }
+    // A name typed again means the person already in the list, not a second one.
+    function typed(v) { return custom(v) ? [] : v.names.split('\n').map(function (n) { return n.trim(); }).filter(function (n, i, a) { return n && a.findIndex(function (o) { return Calc.plain(o) === Calc.plain(n); }) === i; }); }
+    function names(v) { return typed(v).filter(function (n) { return !Calc.named(friends, n); }); }
+    function chosen(v) { var also = typed(v).map(function (n) { return Calc.named(friends, n); }); return friends.filter(function (f) { return custom(v) ? v['amt-' + f.id] > 0 : v['in-' + f.id] || also.indexOf(f) >= 0; }); }
     function count(v) { return chosen(v).length + (custom(v) ? 0 : names(v).length); }
     function asked(v) { return Calc.sum(chosen(v), function (f) { return v['amt-' + f.id]; }); }
     UI.form({

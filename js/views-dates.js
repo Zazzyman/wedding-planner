@@ -129,10 +129,14 @@
   /* ================= Find ================= */
 
   // Everything that can be searched. Vows are never included, and dress ideas are left out while they are covered.
+  var ALSO = { budget: 'Costs, contingency, spending limit, who pays, history', payments: 'Deposits, due dates, receipts, month by month', guests: 'RSVP, replies, meals, allergies, gifts, thank-you notes, cost per guest', calendar: 'Appointments and reminders', vendors: 'Contacts, contracts, compare quotes', checklist: 'Tasks for each month',
+    nj: 'Marriage license, name change, sales tax', party: 'Bridesmaids, groomsmen, outfits and jobs', seating: 'Tables and place cards', timeline: 'Schedule for the day', lists: 'Packing, photos, questions to ask', weather: 'Forecast and past years', tips: 'Gratuity and envelopes', owed: 'Shared costs', honeymoon: 'Trip, flights, hotel',
+    registry: 'Gifts you asked for', mood: 'Colors, flowers, dress, photos', music: 'Songs', vows: 'Write and read your vows', settings: 'Backup, restore, color theme, currency, spreadsheets, start over' };
   function index() {
     var S = App.S, out = [];
     function add(where, title, more, run) { out.push({ where: where, title: title, sub: more.filter(Boolean).join(' · '), run: run }); }
     function go(page) { return function () { root.location.hash = '#/' + page; }; }
+    App.NAV.forEach(function (n) { if (n[0] !== 'find' && n[0] !== 'more') add('Pages', n[1], [ALSO[n[0]] || ''], go(n[0])); });
     S.items.forEach(function (i) { add('Budget', i.name, [Calc.nameOf(S.categories, i.categoryId), Calc.nameOf(S.vendors, i.vendorId), i.notes], function () { App.itemSheet(i.id); }); });
     S.payments.forEach(function (p) { var t = p.tipId && Calc.find(S.tips, p.tipId); add('Payments', App.paymentTitle(p), [Calc.KIND_LABEL[p.kind] + ' ' + money(Calc.signed(p)), p.paidOn ? 'paid ' + App.date(p.paidOn) : p.due ? 'due ' + App.date(p.due) : '', p.method, p.notes], function () { if (t) App.tipForm(t); else App.paymentForm(p); }); });
     S.vendors.forEach(function (v) { add('Vendors', v.name, [v.service, v.contact, v.phone, v.email, v.included, v.contract], function () { App.vendorSheet(v.id); }); });
@@ -153,8 +157,8 @@
     return out;
   }
   App.findAll = function (q) {
-    var words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return words.length ? index().filter(function (x) { var t = (x.title + ' ' + x.sub).toLowerCase(); return words.every(function (w) { return t.indexOf(w) >= 0; }); }) : [];
+    var words = Calc.plain(q).split(/\s+/).filter(Boolean);
+    return words.length ? index().filter(function (x) { var t = Calc.plain(x.title + ' ' + x.sub); return words.every(function (w) { return t.indexOf(w) >= 0; }); }) : [];
   };
   App.views.find = function () {
     var results = h('div', { 'aria-live': 'polite' });
@@ -162,7 +166,7 @@
       var q = App.ui.find || '', list = App.findAll(q), groups = [];
       list.slice(0, 80).forEach(function (x) { var g = groups.filter(function (y) { return y.where === x.where; })[0]; if (!g) groups.push(g = { where: x.where, list: [] }); g.list.push(x); });
       results.replaceChildren();
-      UI.add(results, !q.trim() ? [h('p', { class: 'muted' }, 'Search every name, note, price and date you have entered. Vows are never searched.')] : !list.length ? [h('p', { class: 'empty' }, 'Nothing matches.')] : groups.map(function (g) {
+      UI.add(results, !q.trim() ? [h('p', { class: 'muted' }, 'Search the pages, and every name, note, price and date you have entered. Vows are never searched.')] : !list.length ? [h('p', { class: 'empty' }, 'Nothing matches.')] : groups.map(function (g) {
         return h('section', { class: 'block' }, h('h2', null, g.where), h('ul', { class: 'rows' }, g.list.map(function (x) { return h('li', null, h('button', { type: 'button', class: 'row', onclick: x.run }, h('span', { class: 'main' }, h('b', null, x.title), x.sub ? h('span', { class: 'clip' }, x.sub) : null))); })));
       }).concat(list.length > 80 ? h('p', { class: 'muted small' }, 'Showing the first 80 of ' + list.length + '. Add another word to narrow it.') : null));
     }

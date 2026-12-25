@@ -98,6 +98,8 @@
     return Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000);
   }
   function daysBetween(from, to) { return dayNumber(to) - dayNumber(from); }
+  function monthsBetween(from, to) { var p = from.split('-'), q = to.split('-'); return (q[0] - p[0]) * 12 + (q[1] - p[1]); }
+  function addMonths(ym, n) { var p = ym.split('-'), k = p[0] * 12 + (p[1] - 1) + n; return Math.floor(k / 12) + '-' + ('0' + (k % 12 + 1)).slice(-2); }
   function isoFromParts(y, m, d) {
     return String(y) + '-' + ('0' + m).slice(-2) + '-' + ('0' + d).slice(-2);
   }
@@ -108,6 +110,26 @@
   function monthEnd(ym) {
     var p = ym.split('-');
     return isoFromParts(+p[0], +p[1], new Date(Date.UTC(+p[0], +p[1], 0)).getUTCDate());
+  }
+
+  // For searching: capitals, accents and curly apostrophes make no difference.
+  function plain(text) { return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\u2018\u2019]/g, "'").toLowerCase(); }
+
+  // The entry with this name, however it was typed, so writing a name again does not make a second one.
+  function named(list, name) { var k = plain(name).trim(); return list.filter(function (x) { return plain(x.name).trim() === k; })[0] || null; }
+  // Names for several tables at once: from “Table 4”, three more are Table 4, 5 and 6. Names already taken are passed over.
+  function tableNames(name, many, taken) {
+    if (many < 2) return [name];
+    var m = /^(.*?)(\d{1,6})$/.exec(name), base = m ? m[1] : name + ' ', n = m ? Number(m[2]) : 1, out = [];
+    for (; out.length < many; n++) if (taken.indexOf(base + n) < 0) out.push(base + n);
+    return out;
+  }
+
+  // The number to dial. An extension follows after a pause, and of two numbers only the first is used.
+  function dial(text) {
+    var s = String(text || '').replace(/[\s,;]*(?:extension|ext|x)[.:]?\s*(?=\d)/i, ',');
+    var one = s.split(/\s+or\s+|[\/;\n]|,(?=\D*(?:\d\D*){7,}$)/i).filter(function (p) { return p.replace(/\D/g, '').length >= 7; })[0] || s;
+    return one.replace(/[^\d+*#,]/g, '').replace(/^,+|,+$/g, '');
   }
 
   /* ---------- guests and headcount ---------- */
@@ -248,7 +270,17 @@
     var payers = payerTotals(state, rows), limit = state.settings.limit === undefined ? null : state.settings.limit;
     var out = { limit: { amount: limit, left: limit === null ? null : limit - total.planned }, headcount: hc, rows: rows, categories: categories, items: items, contingency: contingency, total: total, basis: basis, payers: payers };
     out.checks = reconcile(state, out);
+    out.gaps = gaps(state, rows);
     return out;
+  }
+
+  /* What the totals are still missing, so a budget that is only half typed in is not mistaken for one that is overspent.
+     count = something is priced per guest, with no planned guest count to multiply by.   price = items with payments but no price. */
+  function gaps(state, rows) {
+    return {
+      count: state.settings.plannedGuests === null && state.items.some(function (i) { return i.basis === 'guest' && i.planned !== null; }),
+      price: rows.filter(function (r) { return r.fig.basis === 'none' && (r.fig.paid || r.fig.scheduled); }).map(function (r) { return r.item; })
+    };
   }
 
   function payerTotals(state, rows) {
@@ -424,6 +456,20 @@
     return monthEnd(task.month);
   }
 
+  /* The checklist is laid out around one month: the one with “Get married” in it, or else the wedding's own.
+     Says how far that is from a new date, and how many tasks could move. Finished tasks and exact dates stay put. */
+  function free(t) { return !t.done && !t.due; }
+  function checklistShift(state, date) {
+    var g = state.tasks.filter(function (t) { return plain(t.title).trim() === 'get married'; })[0];
+    var from = g ? g.due || g.month : state.settings.weddingDate || '2027-08';
+    return { months: monthsBetween(from, date), tasks: state.tasks.filter(free).length };
+  }
+  // Nothing is moved into a month that has already gone, unless it was there to begin with.
+  function shiftChecklist(state, months, today) {
+    var now = today.slice(0, 7);
+    state.tasks.filter(free).forEach(function (t) { var to = addMonths(t.month, months); t.month = to >= now ? to : t.month < now ? t.month : now; });
+  }
+
   function nextDue(state, today, limit) {
     var all = [];
     state.payments.forEach(function (p) {
@@ -447,6 +493,15 @@
     });
     all.forEach(function (x) { x.days = daysBetween(today, x.due); });
     return limit ? all.slice(0, limit) : all;
+  }
+
+  /* The few lines Home has room for. The soonest come first, but a payment, trip, reply or appointment that is late or due
+     within two weeks is never pushed out by older checklist tasks.   late = overdue things there was no room for. */
+  function nextUp(state, today, n) {
+    var all = nextDue(state, today), first = all.filter(function (x) { return x.type !== 'task' && x.days <= 14; }).slice(0, n);
+    var rest = all.filter(function (x) { return first.indexOf(x) < 0; }).slice(0, n - first.length);
+    var list = all.filter(function (x) { return first.indexOf(x) >= 0 || rest.indexOf(x) >= 0; });
+    return { list: list, late: all.filter(function (x) { return x.days < 0 && list.indexOf(x) < 0; }).length };
   }
 
   /* ---------- honeymoon: its own budget, never mixed into the wedding's ---------- */
@@ -662,8 +717,8 @@
       var m = /^([^:]*):(.*)$/.exec(line), title = m ? m[1].trim() : '', people = [], plus = 0;
       (m ? m[2] : line).split(/[,;\t]/).forEach(function (part) {
         part = part.trim();
-        var end = /^(.*?)\s*(?:\+|&|\band\b|\bplus\b)\s*(?:1|one|a guest|guest)$/i.exec(part);
-        if (end) { plus++; part = end[1].trim(); }
+        var end = /^(.*?)\s*(?:\+|&|\band\b|\bplus\b)\s*(?:([1-9]|10|one|two|three|four)(?:\s+(?:more|others?|guests?))?|(?:a )?guest)$/i.exec(part);
+        if (end) { plus += !end[2] ? 1 : Number(end[2]) || ['one', 'two', 'three', 'four'].indexOf(end[2].toLowerCase()) + 1; part = end[1].trim(); }
         if (!part) return;
         var pair = part.split(/\s+(?:and|&)\s+/i).map(function (n) { return n.trim(); }).filter(Boolean), last = pair[pair.length - 1].split(/\s+/);
         pair.forEach(function (n, i) { people.push(i < pair.length - 1 && last.length > 1 && !/\s/.test(n) ? n + ' ' + last[last.length - 1] : n); });
@@ -671,6 +726,22 @@
       if (!title) title = !people.length ? '' : people.length === 1 ? people[0] : people.length === 2 ? people[0] + ' and ' + people[1] : people[0] + ' and ' + (people.length - 1) + ' others';
       return title ? { name: title, people: people, plus: plus } : null;
     }).filter(Boolean);
+  }
+
+  /* Leaves out people who are already on the guest list, so the same list can be pasted twice without doubling anyone.
+     A first name alone only counts as the same person inside the same household, because two families can each have an Ana.
+     Someone new in a household that is already there joins it: `into` is that household's id. */
+  function leaveOut(list, state) {
+    var have = {}, known = 0;
+    function key(name, house) { var n = plain(name).trim(); return '_' + (/\s/.test(n) ? n : n + '|' + plain(house).trim()); }
+    state.guests.forEach(function (g) { if (g.name) have[key(g.name, nameOf(state.households, g.householdId))] = true; });
+    var out = list.map(function (x) {
+      var seen = 0, people = x.people.filter(function (n) { var k = key(n, x.name), was = have[k]; have[k] = true; if (was) seen++; return !was; });
+      var home = seen ? named(state.households, x.name) : null;
+      known += seen;
+      return { name: x.name, people: people, plus: seen && (home || !people.length) ? 0 : x.plus, into: home ? home.id : null, gone: seen > 0 && !people.length };
+    }).filter(function (x) { return !x.gone; });
+    return { list: out, known: known };
   }
 
   /* ---------- CSV ---------- */
@@ -809,14 +880,14 @@
   root.Calc = {
     parseMoney: parseMoney, parsePercent: parsePercent, formatMoney: formatMoney, formatPercent: formatPercent, decimal: decimal,
     sum: sum, percentOf: percentOf, allocate: allocate, find: find, nameOf: nameOf,
-    isDate: isDate, daysBetween: daysBetween, todayISO: todayISO, monthEnd: monthEnd,
+    isDate: isDate, daysBetween: daysBetween, monthsBetween: monthsBetween, addMonths: addMonths, checklistShift: checklistShift, shiftChecklist: shiftChecklist, plain: plain, named: named, tableNames: tableNames, dial: dial, todayISO: todayISO, monthEnd: monthEnd,
     guestCounts: guestCounts, headcount: headcount, signed: signed, paymentStatus: paymentStatus, sortPayments: sortPayments, paymentTotals: paymentTotals,
     itemFigures: itemFigures, budget: budget, guestCost: guestCost, costAt: costAt, averagePerGuest: averagePerGuest,
-    taskDue: taskDue, nextDue: nextDue, budgetCSV: budgetCSV, paymentsCSV: paymentsCSV, guestsCSV: guestsCSV, csvText: csvText, toCSV: toCSV,
+    taskDue: taskDue, nextDue: nextDue, nextUp: nextUp, budgetCSV: budgetCSV, paymentsCSV: paymentsCSV, guestsCSV: guestsCSV, csvText: csvText, toCSV: toCSV,
     tripFigures: tripFigures, tripTotals: tripTotals, tipBase: tipBase, tipAmount: tipAmount, tipTotals: tipTotals, syncTips: syncTips,
     splitEvenly: splitEvenly, sharedTotals: sharedTotals, registryFigures: registryFigures, registryTotals: registryTotals,
     addDays: addDays, licenseDates: licenseDates, weddingWeek: weddingWeek, forecastOpens: forecastOpens, pastDates: pastDates, pastSummary: pastSummary, temperature: temperature, rainfall: rainfall, wordCount: wordCount,
-    cashByMonth: cashByMonth, moneyLog: moneyLog, quoteTotal: quoteTotal, compareVendors: compareVendors, calendar: calendar, ics: ics, dayClock: dayClock, nowNext: nowNext, readHouseholds: readHouseholds,
+    cashByMonth: cashByMonth, moneyLog: moneyLog, quoteTotal: quoteTotal, compareVendors: compareVendors, calendar: calendar, ics: ics, dayClock: dayClock, nowNext: nowNext, readHouseholds: readHouseholds, leaveOut: leaveOut,
     monthsCSV: monthsCSV, historyCSV: historyCSV, addressesCSV: addressesCSV, honeymoonCSV: honeymoonCSV, tipsCSV: tipsCSV, sharedCSV: sharedCSV,
     sortEvents: sortEvents, KIND_LABEL: KIND_LABEL, BASIS_LABEL: BASIS_LABEL
   };

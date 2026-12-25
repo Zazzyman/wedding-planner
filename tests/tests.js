@@ -302,6 +302,58 @@
   is('15,000.00 limit is passed by 2,160.00', m(C.budget(ls).limit.left), '($2,160.00)');
   is('With no limit there is nothing to compare', C.budget(example()).limit.left, null);
 
+  group('What a half-entered budget is missing');
+  function gap(s) { var g = C.budget(s).gaps; return g.count + ' ' + g.price.map(function (i) { return i.name; }).join('|'); }
+  is('Nothing is missing from the worked example', gap(example()), 'false ');
+  var g1 = example(); g1.settings.plannedGuests = null;
+  is('A price per guest needs a planned guest count', gap(g1), 'true ');
+  var g2 = example(); g2.items[3].planned = null; g2.payments.push({ id: 'p7', itemId: 'music', kind: 'deposit', amount: 20000, due: null, paidOn: '2027-02-02', payerId: null, method: '', notes: '' });
+  is('An item with a payment and no price is named', gap(g2), 'false Music');
+  g2.payments[6].paidOn = null;
+  is('So is one whose payment is still to come', gap(g2), 'false Music');
+  g2.payments.pop();
+  is('An item with no price and no payment is not', gap(g2), 'false ');
+
+  group('Moving the checklist with the date');
+  is('August to June is two months earlier', C.monthsBetween('2027-08', '2027-06-19'), -2);
+  is('November to February crosses the year', C.monthsBetween('2027-11', '2028-02') + ' ' + C.addMonths('2027-11', 3) + ' ' + C.addMonths('2028-02', -3) + ' ' + C.addMonths('2027-12', 0), '3 2028-02 2027-11 2027-12');
+  var ck = St.blank(), many = ck.tasks.length;
+  function monthOf(s, title) { return s.tasks.filter(function (t) { return t.title.indexOf(title) === 0; })[0].month; }
+  is('A new checklist is laid out for August 2027', C.checklistShift(ck, '2027-08-14').months, 0);
+  is('For June 19, 2027 every task could move two months earlier', C.checklistShift(ck, '2027-06-19').months + ' ' + (C.checklistShift(ck, '2027-06-19').tasks === many), '-2 true');
+  ck.tasks[0].done = true; ck.tasks[3].due = '2027-01-20';
+  C.shiftChecklist(ck, -2, '2026-12-24');
+  is('The wedding month and the thank-you notes move', monthOf(ck, 'Get married') + ' ' + monthOf(ck, 'Send thank-you notes') + ' ' + monthOf(ck, 'Mail the invitations'), '2027-06 2027-07 2027-04');
+  is('Nothing lands in a month that has gone', monthOf(ck, 'Settle the date') + ' ' + monthOf(ck, 'Agree on an overall budget'), '2026-12 2026-12');
+  is('Finished tasks and exact dates stay', ck.tasks[0].month + ' ' + ck.tasks[3].month + ' ' + ck.tasks[3].due, '2026-12 2027-01 2027-01-20');
+  is('Once moved, it fits, and no task is lost', C.checklistShift(ck, '2027-06-19').months + ' ' + (ck.tasks.length === many), '0 true');
+  var lateList = St.blank(); C.shiftChecklist(lateList, 1, '2027-02-10');
+  is('A task that is already late stays late, and the rest move on', monthOf(lateList, 'Pick two or three') + ' ' + monthOf(lateList, 'Draft the guest list'), '2026-12 2027-02');
+
+  group('Names');
+  is('A vendor typed again in other letters is the same one', C.named([{ id: 'a', name: 'Café Lumière' }, { id: 'b', name: 'Oak Hall' }], ' cafe LUMIERE ').id + ' ' + C.named([{ id: 'b', name: 'Oak Hall' }], 'Oak'), 'a null');
+  is('Three tables from Table 4, with 5 taken', C.tableNames('Table 4', 3, ['Table 5']).join(), 'Table 4,Table 6,Table 7');
+  is('Tables with no number start at 1, and one table keeps its name', C.tableNames('Round', 2, []).join() + '|' + C.tableNames('Head table', 1, []).join(), 'Round 1,Round 2|Head table');
+
+  group('Phone numbers');
+  is('Marks and spaces are dropped', C.dial('+1 (555) 123-4567'), '+15551234567');
+  is('An extension waits for the call to connect', ['555-123-4567 ext. 12', '555-123-4567 x12', '(555) 123-4567, extension 12'].map(C.dial).join(' '), '5551234567,12 5551234567,12 5551234567,12');
+  is('Two numbers in one box dial the first', ['555-123-4567 or 555-987-6543', '555-123-4567 / 555-987-6543', '555-123-4567, 555-987-6543'].map(C.dial).join(' '), '5551234567 5551234567 5551234567');
+  is('A short number still works', C.dial('911'), '911');
+
+  group('What Home shows next');
+  var up1 = St.blank(); up1.tasks = ['2027-01', '2027-02', '2027-03', '2027-04'].map(function (x, i) { return { id: 't' + (i + 1), month: x, title: x, due: null, done: false, notes: '' }; });
+  function due(id, d) { return { id: id, itemId: null, kind: 'balance', amount: 100, due: d, paidOn: null, payerId: null, method: '', notes: '' }; }
+  up1.payments = [due('july', '2027-07-01'), due('soon', '2027-05-20'), due('late', '2027-05-08')];
+  // Today is 5/10. Both payments near today come first, then the oldest task. Three older tasks did not fit.
+  is('Payments near today are not hidden by old tasks', C.nextUp(up1, '2027-05-10', 3).list.map(function (x) { return x.id; }).join() + ' ' + C.nextUp(up1, '2027-05-10', 3).late, 't1,late,soon 3');
+  up1.payments = [due('july', '2027-07-01')];
+  is('A payment two months away waits its turn', C.nextUp(up1, '2027-05-10', 3).list.map(function (x) { return x.id; }).join() + ' ' + C.nextUp(up1, '2027-05-10', 3).late, 't1,t2,t3 1');
+  is('Nothing due gives an empty list', C.nextUp(St.normalize({ version: 4 }), '2027-05-10', 3).list.length, 0);
+
+  group('Searching');
+  is('Accents, capitals and curly apostrophes make no difference', C.plain('José O’Brien') + '|' + C.plain(null), "jose o'brien|");
+
   group('Money by month');
   var ms = example(); ms.payments.push({ id: 'p7', itemId: 'dinner', kind: 'installment', amount: 100000, due: null, paidOn: null, payerId: null, method: '', notes: '' });
   var mc = C.cashByMonth(ms), mb = C.budget(ms);
@@ -372,6 +424,15 @@
   is('A shared last name is filled in', rh('Ana and Ben Lee'), 'Ana Lee and Ben Lee = Ana Lee / Ben Lee');
   is('Plus-one written after a name', rh('Cy Park +1\nDee Park and guest'), 'Cy Park = Cy Park +1 ; Dee Park = Dee Park +1');
   is('Names that contain “and” letters are left alone', rh('Andy Sanders, Brandy Guestman'), 'Andy Sanders and Brandy Guestman = Andy Sanders / Brandy Guestman');
+  is('Two or more guests without names', rh('Ana Lee +2\nThe Parks: Cy Park and 2 guests\nDee Fox plus three'), 'Ana Lee = Ana Lee +2 ; The Parks = Cy Park +2 ; Dee Fox = Dee Fox +3');
+  is('A number that is part of a name is left alone', rh('Table 9 friends: Ana, Studio 54'), 'Table 9 friends = Ana / Studio 54');
+  // The Lees already have Ana and Ben. The Parks have an Ana too, and she is a different person.
+  var listed = St.blank(); listed.households = [{ id: 'h1', name: 'The Lees', gifts: [] }]; listed.guests = [{ id: 'g1', householdId: 'h1', name: 'Ana' }, { id: 'g2', householdId: 'h1', name: 'Ben' }, { id: 'g3', householdId: 'h1', name: 'Zoë Lee' }];
+  function leftOut(t) { var r = C.leaveOut(C.readHouseholds(t), listed); return r.known + ' known: ' + r.list.map(function (x) { return x.name + (x.into ? ' (there)' : '') + ' = ' + x.people.join(' / ') + (x.plus ? ' +' + x.plus : ''); }).join(' ; '); }
+  is('The same first name in another family is another person', leftOut('The Lees: Ana, Ben\nThe Parks: Ana, Tom'), '2 known: The Parks = Ana / Tom');
+  is('Someone new in a household already there joins it', leftOut('the lees: Ana, Ben, Carl, +1'), '2 known: the lees (there) = Carl');
+  is('A full name is the same person anywhere, whatever the accents', leftOut('Zoe Lee\nTom Roe +1'), '1 known: Tom Roe = Tom Roe +1');
+  is('Two families with the same name stay apart', leftOut('The Lees: Mia, Noah'), '0 known: The Lees = Mia / Noah');
   is('Blank lines and spreadsheet columns', rh('\n\nEm Fox\tGil Fox\tHal Fox\r\n  \n'), 'Em Fox and 2 others = Em Fox / Gil Fox / Hal Fox');
 
   group('New CSV files and backups');
@@ -439,6 +500,26 @@
   function same(x) { return JSON.stringify(sorted(x)); }
   var kept = St.normalize(oldPlan());
   is('Opening a saved plan again changes no value in it', same(St.normalize(JSON.parse(JSON.stringify(kept)))) === same(kept), true);
+
+  // A whole contract pasted into a note, and the longest line a form accepts, come back complete.
+  var wordy = St.blank(), essay = new Array(St.LONGEST + 1).join('n'), line = new Array(501).join('x');
+  wordy.vendors.push({ id: 'w', name: line, service: line, contact: line, phone: line, email: line, website: line, contract: essay, included: essay });
+  wordy.settings.meals = [line]; wordy.households.push({ id: 'wh', name: line, address: essay }); wordy.guests.push({ id: 'wg', householdId: 'wh', name: line, meal: line, allergies: essay });
+  wordy.party.push({ id: 'wp', name: line, role: line, outfit: essay, sizes: line, phone: line }); wordy.tasks[0].notes = essay;
+  var back = St.normalize(JSON.parse(JSON.stringify(wordy))), wv = back.vendors[0], wg = back.guests[0], wp = back.party[0];
+  is('Long text is never cut short when the plan is opened again', [wv.name, wv.service, wv.contact, wv.phone, wv.email, wv.website, wg.name, wg.meal, back.settings.meals[0], back.households[0].name, wp.role, wp.sizes, wp.phone].every(function (t) { return t === line; }) && [wv.contract, wv.included, back.households[0].address, wg.allergies, wp.outfit, back.tasks[0].notes].every(function (t) { return t === essay; }), true);
+
+  // Every entry must keep its id. A form left open while the plan is read again still has to find what it is editing.
+  function ids(x) {
+    var out = [];
+    (function walk(y) { if (!y || typeof y !== 'object') return; if (typeof y.id === 'string') out.push(y.id); Object.keys(y).forEach(function (k) { walk(y[k]); }); })(x);
+    return out;
+  }
+  var giver = St.blank(); giver.registry.push({ id: 'rg', name: 'Bowls' });
+  giver.households.push({ id: 'hg', name: 'Lee', gifts: [{ id: 'gf-1', what: 'Bowl', thanked: true, registryId: 'rg', qty: 2 }, { what: 'Vase' }, null, 'x'] }); giver.party.push({ id: 'pg', name: 'Kim', jobs: [{ id: 'jg', title: 'Rings' }] });
+  var once = St.normalize(JSON.parse(JSON.stringify(giver))), twice = St.normalize(JSON.parse(JSON.stringify(once)));
+  is('A gift keeps its id and details when the plan is read again', JSON.stringify(twice.households[0].gifts[0]), JSON.stringify({ what: 'Bowl', thanked: true, registryId: 'rg', qty: 2, id: 'gf-1' }));
+  is('No entry changes its id when the plan is read again', ids(once).join() === ids(twice).join() && ids(once).indexOf('jg') >= 0 && once.households[0].gifts.length === 2, true);
 
   /* ---------- report ---------- */
   var bad2 = results.filter(function (r) { return !r.ok; }).length, out = document.getElementById('out'), now = '', table;

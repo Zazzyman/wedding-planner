@@ -32,16 +32,18 @@
     S.households.forEach(function (x) { x.gifts.forEach(function (g) { gifts++; if (!g.thanked) due++; }); });
 
     function draw() {
-      var q = App.ui.search.trim().toLowerCase(), f = App.ui.filter;
+      var q = Calc.plain(App.ui.search.trim()), f = App.ui.filter;
       var list = S.households.map(function (x) {
         var all = members(S, x.id), people = f === 'yes' || f === 'no' || f === 'awaiting' ? all.filter(function (g) { return g.rsvp === f; }) : all;
-        var hit = !q || x.name.toLowerCase().indexOf(q) >= 0, named = !!q && all.some(function (g) { return g.name.toLowerCase().indexOf(q) >= 0; });
-        if (!hit) people = people.filter(function (g) { return g.name.toLowerCase().indexOf(q) >= 0; });
+        var hit = !q || Calc.plain(x.name).indexOf(q) >= 0, found = q ? people.filter(function (g) { return Calc.plain(g.name).indexOf(q) >= 0; }) : [];
+        if (!hit) people = found;
         var keep = (hit || people.length) && (f === 'all' ? true : f === 'noinvite' ? !x.inviteSent : f === 'noaddress' ? !x.address.trim() : f === 'thanks' ? x.gifts.some(function (g) { return !g.thanked; }) : people.length > 0);
-        return keep ? { house: x, people: people, all: all, named: named } : null;
+        return keep ? { house: x, people: people, all: all, found: found } : null;
       }).filter(Boolean);
+      // One letter can match nearly everyone. Households only unfold once the search is down to a few.
+      list.forEach(function (x) { x.named = x.found.length > 0 && list.length <= 8; });
       results.replaceChildren();
-      UI.add(results, list.length ? list.map(householdBlock) : [h('p', { class: 'empty' }, 'No one matches.')]);
+      UI.add(results, list.length ? list.map(householdBlock) : [h('p', { class: 'empty' }, 'No one matches.'), h('div', { class: 'actions' }, btn('Show everyone', function () { App.ui.search = ''; App.ui.filter = 'all'; App.render(); }, '', 'gf-reset'))]);
     }
     draw();
     return [
@@ -67,25 +69,20 @@
 
   /* ---------- pasting a whole list ---------- */
 
-  // Leaves out names that are already on the list, so the same list can be pasted twice without doubling anyone.
   function fresh(text, skip) {
-    var have = {};
-    App.S.guests.forEach(function (g) { if (g.name) have['_' + g.name.toLowerCase()] = true; });
-    var list = Calc.readHouseholds(text), known = 0;
-    if (skip) list = list.map(function (x) {
-      var people = x.people.filter(function (n) { var k = '_' + n.toLowerCase(), seen = have[k]; have[k] = true; if (seen) known++; return !seen; });
-      return { name: x.name, people: people, plus: x.people.length && !people.length ? 0 : x.plus, gone: x.people.length > 0 && !people.length };
-    }).filter(function (x) { return !x.gone; });
-    return { list: list, known: known, guests: Calc.sum(list, function (x) { return x.people.length + x.plus; }) };
+    var list = Calc.readHouseholds(text), r = skip ? Calc.leaveOut(list, App.S) : { list: list, known: 0 };
+    r.guests = Calc.sum(r.list, function (x) { return x.people.length + x.plus; }); r.houses = r.list.filter(function (x) { return !x.into; }).length;
+    r.what = [r.houses ? App.plural(r.houses, 'household') : '', r.guests ? App.plural(r.guests, 'guest') : ''].filter(Boolean).join(', ');
+    return r;
   }
   function pasteForm() {
     UI.form({
       title: 'Paste a whole list', submit: 'Add them', focus: 'text', fields: [
-        { key: 'how', type: 'note', label: 'One household on each line, with commas between names. Add “+1” for a plus-one. To name the household, put it first with a colon, like “The Lees: Ana, Ben”.' },
+        { key: 'how', type: 'note', label: 'One household on each line, with commas between names. Add “+1” or “+2” for guests without a name yet. To name the household, put it first with a colon, like “The Lees: Ana, Ben”.' },
         { key: 'text', label: 'Your list', type: 'textarea', rows: 7, caps: 'words', required: 'Paste or type at least one name.' }, { type: 'live' }, { key: 'skip', label: 'Leave out names already on my list', type: 'check', value: true }],
       live: function (v) {
         if (!v.text) return [];
-        var r = fresh(v.text, v.skip), out = [App.plural(r.list.length, 'household') + ', ' + App.plural(r.guests, 'guest') + ' to add.' + (r.known ? ' ' + App.plural(r.known, 'name') + ' already on your list.' : '')];
+        var r = fresh(v.text, v.skip), out = [(r.what ? r.what + ' to add.' : 'Nobody new to add.') + (r.known ? ' ' + App.plural(r.known, 'name') + ' already on your list.' : '')];
         r.list.slice(0, 4).forEach(function (x) { out.push(x.name + ': ' + (x.people.concat(x.plus ? App.plural(x.plus, 'plus-one') : []).join(', ') || 'no names yet')); });
         if (r.list.length > 4) out.push('and ' + (r.list.length - 4) + ' more');
         return out;
@@ -95,12 +92,12 @@
         var r = fresh(v.text, v.skip);
         App.change(function (S) {
           r.list.forEach(function (x) {
-            var id = Store.uid();
-            S.households.push({ id: id, name: x.name, address: '', inviteSent: false, notes: '', gifts: [] });
+            var id = x.into || Store.uid();
+            if (!x.into) S.households.push({ id: id, name: x.name, address: '', inviteSent: false, notes: '', gifts: [] });
             x.people.forEach(function (n) { S.guests.push(person(id, n)); });
             for (var i = 0; i < x.plus; i++) S.guests.push(person(id, '', true));
           });
-        }, App.plural(r.list.length, 'household') + ' added', true);
+        }, r.what + ' added', true);
       }
     });
   }
@@ -125,14 +122,20 @@
   }
   // Name, count and reply. A tap opens the people, and searching for someone opens their household.
   function householdBlock(x) {
-    var hh = x.house, due = hh.gifts.filter(function (g) { return !g.thanked; }).length, key = 'hh-' + hh.id, open = App.ui.open[key] === undefined ? x.named : App.ui.open[key];
+    var hh = x.house, due = hh.gifts.filter(function (g) { return !g.thanked; }).length, key = 'hh-' + hh.id, unanswered = x.all.filter(function (g) { return g.rsvp === 'awaiting'; }).length, who = unanswered === x.all.length ? 'All' : 'The rest', open = App.ui.open[key] === undefined ? x.named : App.ui.open[key];
     return h('section', { class: 'block cat' },
       h('button', { type: 'button', class: 'row', 'aria-expanded': open ? 'true' : 'false', 'data-key': key, onclick: function () { if (open === x.named) App.ui.open[key] = !open; else delete App.ui.open[key]; App.render(); } },
-        h('span', { class: 'main' }, h('b', null, hh.name), h('span', null, x.all.length ? App.plural(x.all.length, 'guest') : 'No guests yet')), replies(x.all), UI.icon('chevron', 'chev')),
+        h('span', { class: 'main' }, h('b', null, hh.name), h('span', null, x.found.length && !open ? x.found.map(guestName).join(', ') : x.all.length ? App.plural(x.all.length, 'guest') : 'No guests yet')), replies(x.all), UI.icon('chevron', 'chev')),
       open ? h('div', { class: 'inside' },
         x.people.length ? h('ul', { class: 'rows' }, x.people.map(personRow)) : h('p', { class: 'empty' }, x.all.length ? 'No one here matches.' : 'No guests in this household yet.'),
+        x.all.length > 1 && unanswered ? h('div', { class: 'actions' }, btn(who + ' attending', function () { replyAll(hh, 'yes'); }, '', 'ya-' + hh.id), btn(who + ' declined', function () { replyAll(hh, 'no'); }, '', 'na-' + hh.id)) : null,
         h('p', { class: 'tags' }, h('span', { class: 'tag' }, hh.inviteSent ? 'Invite sent' : 'Invite not sent'), due ? h('span', { class: 'tag late' }, App.plural(due, 'thank-you') + ' due') : hh.gifts.length ? h('span', { class: 'tag' }, 'Thanked') : null),
         btn('Address, gifts and more', function () { householdSheet(hh.id); }, 'quiet', 'hs-' + hh.id)) : null);
+  }
+
+  // Replies mostly come in one card for the whole household. Anyone who has already answered keeps their answer.
+  function replyAll(hh, rsvp) {
+    App.change(function (S) { members(S, hh.id).forEach(function (g) { if (g.rsvp === 'awaiting') g.rsvp = rsvp; }); }, hh.name + ': ' + RSVP[rsvp].toLowerCase(), true);
   }
 
   function householdSheet(id) {
@@ -399,11 +402,18 @@
   }
 
   function tableForm(t) {
-    var S = App.S, prev = S.tables[S.tables.length - 1];
+    var S = App.S, prev = S.tables[S.tables.length - 1], taken = S.tables.map(function (x) { return x.name; }), n = taken.length + 1;
+    while (taken.indexOf('Table ' + n) >= 0) n++;
     UI.form({
-      title: t ? 'Edit table' : 'Add a table',
-      fields: [{ key: 'name', label: 'Name', value: t ? t.name : 'Table ' + (S.tables.length + 1), required: true, caps: 'words' }, { key: 'seats', label: 'Seats', type: 'count', value: t ? t.seats : prev ? prev.seats : null, help: 'Leave blank for no limit.' }],
-      onSubmit: function (v) { App.change(function (S) { if (t) Object.assign(Calc.find(S.tables, t.id), v); else S.tables.push(Object.assign({ id: Store.uid() }, v)); }, 'Table saved'); },
+      title: t ? 'Edit table' : 'Add tables',
+      fields: [{ key: 'name', label: 'Name', value: t ? t.name : 'Table ' + n, required: true, caps: 'words' }, { key: 'seats', label: 'Seats', type: 'count', value: t ? t.seats : prev ? prev.seats : null, help: 'Leave blank for no limit.' },
+        { key: 'many', label: 'How many tables like this', type: 'count', value: 1, show: function () { return !t; } }, { type: 'live' }],
+      live: function (v) { if (t || !(v.many > 1 && v.many <= 60) || !v.name) return []; var l = Calc.tableNames(v.name, v.many, taken); return ['Adds ' + l[0] + ' to ' + l[l.length - 1] + '.']; },
+      check: function (v) { return !t && !(v.many >= 1 && v.many <= 60) ? { many: 'Enter a number from 1 to 60.' } : {}; },
+      onSubmit: function (v) {
+        if (t) return App.change(function (S) { Object.assign(Calc.find(S.tables, t.id), { name: v.name, seats: v.seats }); }, 'Table saved');
+        App.change(function (S) { Calc.tableNames(v.name, v.many, taken).forEach(function (name) { S.tables.push({ id: Store.uid(), name: name, seats: v.seats }); }); }, v.many === 1 ? 'Table saved' : v.many + ' tables added', v.many > 1);
+      },
       remove: t ? { run: function (close) { close(); App.change(function (S) { App.remove(S.tables, t.id); S.guests.forEach(function (g) { if (g.tableId === t.id) g.tableId = null; }); }, t.name + ' deleted. Its guests are not seated now.', true); } } : null
     });
   }

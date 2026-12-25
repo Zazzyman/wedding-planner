@@ -60,7 +60,7 @@
     }, { onSubmit: function (v) {
       App.change(function (S) {
         var store = v.storeId || null;
-        if (store === '+new') { store = Store.uid(); S.stores.push({ id: store, name: v.newStore, link: '' }); }
+        if (store === '+new') { var known = Calc.named(S.stores, v.newStore); store = known ? known.id : Store.uid(); if (!known) S.stores.push({ id: store, name: v.newStore, link: '' }); }
         var next = { name: v.name, storeId: store, link: v.link, price: v.price, wanted: v.wanted, notes: v.notes };
         if (r) Object.assign(Calc.find(S.registry, r.id), next); else S.registry.push(Object.assign({ id: Store.uid() }, next));
       }, 'Saved');
@@ -228,7 +228,7 @@
       var p = Calc.find(App.S.party, id);
       if (!p) return null;
       function text(label, t) { return t ? [h('h3', { class: 'section-title' }, label), h('p', { class: 'pre' }, t)] : null; }
-      return h('div', null, h('p', null, p.role ? p.role + ' ' : '', h('span', { class: 'tag' }, 'Outfit: ' + FIT[p.fit].toLowerCase())), h('div', { class: 'actions' }, p.phone ? h('a', { class: 'btn', href: 'tel:' + p.phone.replace(/[^\d+*#,]/g, '') }, 'Call') : null, btn('Edit', function () { memberForm(p); }, 'primary', 'pp-edit')),
+      return h('div', null, h('p', null, p.role ? p.role + ' ' : '', h('span', { class: 'tag' }, 'Outfit: ' + FIT[p.fit].toLowerCase())), h('div', { class: 'actions' }, p.phone ? h('a', { class: 'btn', href: App.tel(p.phone) }, 'Call') : null, btn('Edit', function () { memberForm(p); }, 'primary', 'pp-edit')),
         text('Wearing', p.outfit), text('Sizes', p.sizes), text('Notes', p.notes), h('h3', { class: 'section-title' }, 'Jobs'), p.jobs.length ? jobList(p) : h('p', { class: 'empty' }, 'None yet.'), btn('Add job', function () { jobForm(id, null); }, '', 'pp-job'));
     });
   }

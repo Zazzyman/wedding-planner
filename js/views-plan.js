@@ -89,7 +89,7 @@
       .concat(S.party.filter(function (p) { return p.phone; }).map(function (p) { return { name: p.name, note: p.role, phone: p.phone }; }));
   }
   function callList(list) {
-    return h('ul', { class: 'rows' }, list.map(function (c) { return h('li', { class: 'row' }, h('span', { class: 'main' }, h('b', null, c.name), c.note ? h('span', null, c.note) : null), h('a', { class: 'btn', href: 'tel:' + c.phone.replace(/[^\d+*#,]/g, ''), 'aria-label': 'Call ' + c.name }, 'Call')); }));
+    return h('ul', { class: 'rows' }, list.map(function (c) { return h('li', { class: 'row' }, h('span', { class: 'main' }, h('b', null, c.name), c.note ? h('span', null, c.note) : null), h('a', { class: 'btn', href: App.tel(c.phone), 'aria-label': 'Call ' + c.name }, 'Call')); }));
   }
   function wait(m) { return m < 60 ? 'in ' + App.plural(m, 'minute') : 'in ' + App.plural(Math.floor(m / 60), 'hour') + (m % 60 ? ' ' + (m % 60) + ' min' : ''); }
   function theDay() {
@@ -117,12 +117,17 @@
 
   function dateForm() {
     var s = App.S.settings;
+    // The suggested checklist is laid out for August 2027, so another month can take it along.
+    function shift(v) { var x = v.weddingDate && v.weddingDate >= App.today() ? Calc.checklistShift(App.S, v.weddingDate) : null; return x && x.months && x.tasks ? x : null; }
     UI.form({
-      title: 'Your wedding', fields: [{ key: 'weddingDate', label: 'Wedding date', type: 'date', value: s.weddingDate }, { key: 'names', label: 'Your names (optional)', value: s.names, caps: 'words', help: 'Shown on Home and on the day-of timeline.' }],
+      title: 'Your wedding', fields: [{ key: 'weddingDate', label: 'Wedding date', type: 'date', value: s.weddingDate }, { key: 'shift', label: 'Move the checklist to fit', type: 'check', value: false, show: function (v) { return !!shift(v); } }, { type: 'live' },
+        { key: 'names', label: 'Your names (optional)', value: s.names, caps: 'words', help: 'Shown on Home and on the day-of timeline.' }],
+      onChange: function (key, v, set) { if (key === 'weddingDate') set('shift', v.weddingDate !== s.weddingDate); },
+      live: function (v) { var x = v.shift && shift(v), n = x && Math.abs(x.months); return x ? [App.plural(x.tasks, 'unfinished task') + ' will move ' + App.plural(n, 'month') + (x.months < 0 ? ' earlier.' : ' later.') + ' Tasks with an exact date stay where they are.'] : []; },
       check: function (v) { return v.weddingDate ? {} : { weddingDate: 'Choose a date.' }; },
       onSubmit: function (v) {
-        var moved = App.S.settings.weddingDate !== v.weddingDate;
-        App.change(function (S) { if (S.settings.weddingDate !== v.weddingDate) App.dateMoved(S); S.settings.weddingDate = v.weddingDate; S.settings.names = v.names; }, 'Date saved');
+        var moved = App.S.settings.weddingDate !== v.weddingDate, by = v.shift && shift(v);
+        App.change(function (S) { if (moved) App.dateMoved(S); if (by) Calc.shiftChecklist(S, by.months, App.today()); S.settings.weddingDate = v.weddingDate; S.settings.names = v.names; }, by ? 'Date saved, and the checklist moved' : 'Date saved', !!by);
         if (moved && App.S.settings.weddingDate) setTimeout(function () { Scenes.dated(App.plan()); }, 0);
       },
       remove: s.weddingDate ? { label: 'Clear date', run: function (close) { close(); App.change(function (S) { S.settings.weddingDate = null; App.dateMoved(S); }, 'Date cleared', true); } } : null
@@ -130,9 +135,9 @@
   }
 
   function nextThree(today) {
-    var next = Calc.nextDue(App.S, today, 3);
-    if (!next.length) return h('p', { class: 'empty' }, 'Nothing is due. Add payments or checklist dates to see them here.');
-    return dueRows(next);
+    var next = Calc.nextUp(App.S, today, 3);
+    if (!next.list.length) return h('p', { class: 'empty' }, 'Nothing is due. Add payments or checklist dates to see them here.');
+    return [dueRows(next.list), next.late ? h('p', { class: 'small over' }, next.late + ' more overdue. The calendar lists everything.') : null];
   }
   function dueRows(next) {
     return h('ul', { class: 'rows' }, next.map(function (x) {
