@@ -1,7 +1,7 @@
 /* sw.js — keeps a copy of the app on the device so it opens with no connection.
    Change VERSION whenever any file below changes, or phones will keep the old copy.
    Only app files are stored here. The plan itself lives in the page's own storage. */
-var VERSION = '7';
+var VERSION = '8';
 var PREFIX = 'wedding-planner-app-';
 var CACHE = PREFIX + VERSION;
 var FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/app.css', 'css/scenes.css', 'js/early.js', 'js/calc.js', 'js/store.js', 'js/photos.js', 'js/weather.js', 'js/ui.js', 'js/scenes.js', 'js/core.js',
